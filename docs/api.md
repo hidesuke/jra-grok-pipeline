@@ -19,7 +19,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
   "date": "2026-12-27",
   "source": "grok-data",
   "races": {
-    "columns": ["race_status", "race_meeting_date", "race_track", "race_number", "race_name_main", "grade", "race_condition", "race_type", "surface", "distance", "course_side", "turn_direction", "post_time", "race_id", "number_of_runners", "weather", "track_condition"],
+    "columns": ["race_status", "race_meeting_date", "race_track", "race_number", "race_name_main", "grade", "race_condition", "race_type", "weight_type", "surface", "distance", "course_side", "turn_direction", "post_time", "race_id", "number_of_runners", "weather", "track_condition"],
     "rows": []
   },
   "entries": {
@@ -27,6 +27,15 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
       "columns": ["race_meeting_date", "race_track", "race_number", "horse_number", "horse_name"],
       "rows": []
     }
+  },
+  "career_stats": {
+    "20261227-06-11": [
+      {
+        "horse_name": "テストホースA",
+        "starts": 12,
+        "record": [7, 2, 0, 3]
+      }
+    ]
   },
   "course_stats": {
     "20261227-06-11": [
@@ -51,12 +60,32 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 
 - `races` は `get_races` の応答をそのまま入れる。`tool_version` は 1。
 - `entries` のキーは `race_key`。値は、そのレースで `get_entries` に `recent_runs: { "runs": 10 }` を付けた応答。今回の出走と、各馬の過去最大 10 走が入る。
-- `course_stats` は `get_stats` で馬ごとに数えた成績。配列は長さ 6 の整数で、左から順に並べる。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。
+- `career_stats` は `get_stats` で馬ごとに数えた通算戦績。省略できる。無い馬は、出馬表の `career_starts` があればそれを出し、無ければ `-`。
+- `course_stats` は `get_stats` で馬ごとに数えた成績。配列は長さ 6 の整数。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。省略できる。無い馬は「コース成績なし」。
 - `jockey_trainer_stats` は開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。省略時は KV の `stats:jockey_trainer:v1` を使う。
 
-`get_races` で取る列の最低限: `race_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `grade`, `race_condition`, `race_type`, `surface`, `distance`, `course_side`, `turn_direction`, `post_time`, `race_id`, `number_of_runners`, `weather`, `track_condition`。
+足りない列があっても取り込みは落ちない。馬柱では `-` か「なし」になる。
 
-`get_entries` で取る列の最低限: `entry_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `horse_number`, `bracket_number`, `horse_name`, `horse_sex`, `horse_age`, `jockey_name`, `trainer_name`, `weight_to_carry_kg`, `horse_weight`, `horse_weight_difference_with_previous_race`, `official_result`, `finish_time_sec`, `time_difference_with_winner_sec`, `first_corner_position`, `second_corner_position`, `third_corner_position`, `fourth_corner_position`, `last_3f_sec`, `last_3f_rank`, `days_since_last_race`, `blinker`, `surface`, `distance`, `track_condition`, `weather`, `scheduled_horse_count`, `win_odds`, `win_odds_rank`, `grade`, `race_condition`, `race_abnormality`。
+### BASHIRA で取れるか
+
+| 項目 | 取れるか | 取り方 |
+| --- | --- | --- |
+| 血統（父、母、母父） | 取れる | `get_entries` の `sire_name`、`dam_name`、`broodmare_sire_name`。`recent_runs` の行にも付く。 |
+| 通算戦績 | 取れる | 着度数は `get_stats`。`dimensions: ["horse_name"]`、`metrics` で `official_result` が 1、2、3、4 以上の件数。`starts` は有効走の数。`get_entries` の `career_starts` は出走数だけで、取消・除外も含む。着度数の代わりにはしない。 |
+| 過去走のグレード（クラス） | 取れる | `get_entries` の `grade` と `race_condition`。`recent_runs` の過去走にも付く。 |
+| 斤量種別 | 取れる | `get_races` と `get_entries` の `weight_type`。値は ハンデ、別定、馬齢、定量。 |
+| 当該コース・当該競馬場の通算成績 | 取れる | `get_stats`。当該コースは `race_track`、`surface`、`distance`。内外を分けるときは `course_side` も付ける。当該競馬場は `race_track`。 |
+| 関連コースの通算成績 | 集計は取れる | 関連コースの範囲は BASHIRA の列ではない。コース分析で決めた条件を `get_stats` の filters にする。 |
+
+`career_stats[].record` は左から 1着、2着、3着、4着以下。`starts` は `get_stats` の `starts`。
+
+`course_stats` の 6 つの数字は、左から 1着、2着、3着、4着、5着、6着以下、として馬柱に出す。**要確認。** 以前の約束では並びの意味を固定していなかった。
+
+`get_races` で取る列の最低限: `race_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `grade`, `race_condition`, `race_type`, `weight_type`, `surface`, `distance`, `course_side`, `turn_direction`, `post_time`, `race_id`, `number_of_runners`, `weather`, `track_condition`。
+
+`get_entries` で取る列の最低限: `entry_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `horse_number`, `bracket_number`, `horse_name`, `horse_sex`, `horse_age`, `jockey_name`, `trainer_name`, `weight_to_carry_kg`, `weight_type`, `sire_name`, `dam_name`, `broodmare_sire_name`, `career_starts`, `horse_weight`, `horse_weight_difference_with_previous_race`, `official_result`, `finish_time_sec`, `time_difference_with_winner_sec`, `first_corner_position`, `second_corner_position`, `third_corner_position`, `fourth_corner_position`, `last_3f_sec`, `last_3f_rank`, `days_since_last_race`, `blinker`, `surface`, `distance`, `track_condition`, `weather`, `scheduled_horse_count`, `win_odds`, `win_odds_rank`, `grade`, `race_condition`, `race_abnormality`。
+
+`get_stats` の通算とコース成績は、`local_overseas_type` を `JRA` にし、`race_abnormality` を `異常なし` と `降着` にする。取消・除外を除く。
 
 ### 応答
 
@@ -86,7 +115,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 
 ## GET /race-card?race_key=
 
-馬柱の Markdown。人気とオッズは `-`。コース成績は含めない。馬場は、この fetch の中で JRA 公式から取る。
+馬柱の Markdown。人気とオッズは `-`。血統、通算戦績、斤量種別、過去走のグレードとクラス、コース成績を含める。コース成績は一次予想の本文には載せない。予想の判断に使う。ファクトのページにも載せる。馬場は、この fetch の中で JRA 公式から取る。
 
 ```json
 {

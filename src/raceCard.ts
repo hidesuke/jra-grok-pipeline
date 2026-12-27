@@ -1,5 +1,5 @@
 import { cellNumber, cellString, tableToObjects, type BashiraTable, type RowObject } from "./bashira.ts";
-import { formatCourseCount, type CourseCount } from "./courseStats.ts";
+import { formatCareerCount, formatCourseCount, type CareerCount, type CourseCount } from "./courseStats.ts";
 
 export interface BabaForCard {
   summary: string;
@@ -40,6 +40,8 @@ function pastRunLine(row: RowObject): string {
     dash(cellString(row, "race_meeting_date")),
     dash(cellString(row, "race_track")),
     dash(cellString(row, "race_name_main") ?? cellString(row, "race_condition")),
+    `格${dash(cellString(row, "grade"))}`,
+    `クラス${dash(cellString(row, "race_condition"))}`,
     `${dash(cellString(row, "surface"))}${dash(cellNumber(row, "distance"))}`,
     `馬場${dash(cellString(row, "track_condition"))}`,
     `天気${dash(cellString(row, "weather"))}`,
@@ -78,6 +80,7 @@ export interface RaceCardInput {
   race: RowObject;
   entries: BashiraTable;
   courseStats: CourseCount[];
+  careerStats?: CareerCount[];
   jockeyTrainer: JockeyTrainerStatsDoc | null;
   baba: BabaForCard | null;
   courseFeature: CourseFeatureForCard | null;
@@ -113,6 +116,7 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
   lines.push(`- race_key: ${input.raceKey}`);
   lines.push(`- 格: ${dash(cellString(input.race, "grade"))}`);
   lines.push(`- 条件: ${dash(cellString(input.race, "race_condition"))} / ${dash(cellString(input.race, "race_type"))}`);
+  lines.push(`- 斤量種別: ${dash(cellString(input.race, "weight_type"))}`);
   lines.push(`- コース: ${dash(cellString(input.race, "surface"))}${dash(cellNumber(input.race, "distance"))}m`);
   lines.push(`- 回り: ${dash(cellString(input.race, "turn_direction"))} / 内外: ${dash(cellString(input.race, "course_side"))}`);
   lines.push(`- 発走: ${dash(cellString(input.race, "post_time"))}`);
@@ -137,13 +141,15 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
   }
   lines.push("");
   lines.push("## 出馬表");
-  lines.push("| 枠 | 馬番 | 馬名 | 性齢 | 騎手 | 斤量 | 調教師 | 人気 | オッズ |");
-  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  lines.push("| 枠 | 馬番 | 馬名 | 性齢 | 騎手 | 斤量 | 斤量種別 | 調教師 | 父 | 母 | 母父 | 通算 | 人気 | オッズ |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
   const starters = [...current].sort((a, b) => (cellNumber(a, "horse_number") ?? 99) - (cellNumber(b, "horse_number") ?? 99));
   for (const horse of starters) {
     const sexAge = `${dash(cellString(horse, "horse_sex"))}${dash(cellNumber(horse, "horse_age"))}`;
+    const career = (input.careerStats ?? []).find((item) => item.horse_name === cellString(horse, "horse_name"));
+    const careerText = career ? formatCareerCount(career) : dash(cellNumber(horse, "career_starts"));
     lines.push(
-      `| ${dash(cellNumber(horse, "bracket_number"))} | ${dash(cellNumber(horse, "horse_number"))} | ${dash(cellString(horse, "horse_name"))} | ${sexAge} | ${dash(cellString(horse, "jockey_name"))} | ${dash(cellNumber(horse, "weight_to_carry_kg"))} | ${dash(cellString(horse, "trainer_name"))} | - | - |`,
+      `| ${dash(cellNumber(horse, "bracket_number"))} | ${dash(cellNumber(horse, "horse_number"))} | ${dash(cellString(horse, "horse_name"))} | ${sexAge} | ${dash(cellString(horse, "jockey_name"))} | ${dash(cellNumber(horse, "weight_to_carry_kg"))} | ${dash(cellString(horse, "weight_type") ?? cellString(input.race, "weight_type"))} | ${dash(cellString(horse, "trainer_name"))} | ${dash(cellString(horse, "sire_name"))} | ${dash(cellString(horse, "dam_name"))} | ${dash(cellString(horse, "broodmare_sire_name"))} | ${careerText} | - | - |`,
     );
   }
   lines.push("");
@@ -155,6 +161,21 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
     lines.push(`- ${dash(cellNumber(horse, "horse_number"))} ${dash(cellString(horse, "horse_name"))}`);
     lines.push(`  - ${statsLine("騎手", cellString(horse, "jockey_name"), input.jockeyTrainer?.jockeys)}`);
     lines.push(`  - ${statsLine("調教師", cellString(horse, "trainer_name"), input.jockeyTrainer?.trainers)}`);
+  }
+  lines.push("");
+  lines.push("## コース成績");
+  lines.push("一次予想の本文には載せない。予想の判断に使う。");
+  for (const horse of starters) {
+    const name = cellString(horse, "horse_name") ?? "";
+    const stats = input.courseStats.find((item) => item.horse_name === name);
+    lines.push(`- ${dash(cellNumber(horse, "horse_number"))} ${name}`);
+    if (!stats) {
+      lines.push("  - コース成績なし");
+      continue;
+    }
+    lines.push(`  - ${formatCourseCount("当該コース", stats.same_course)}`);
+    lines.push(`  - ${formatCourseCount("関連コース", stats.related_course)}`);
+    lines.push(`  - ${formatCourseCount("当該競馬場", stats.same_venue)}`);
   }
   lines.push("");
   lines.push("## 過去走（最大10走）");
@@ -177,26 +198,10 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
   };
 }
 
-/** ファクト本文。馬柱に、過去走とコース成績を足す。コース成績は一次本文には出さない。 */
+/** ファクト本文。馬柱にコース成績が入っているので、それをそのまま使う。 */
 export function buildFactMarkdown(cardMarkdown: string, courseStats: CourseCount[], entries: BashiraTable, race: RowObject): string {
-  const rows = tableToObjects(entries);
-  const raceDate = cellString(race, "race_meeting_date") ?? "";
-  const raceNo = cellNumber(race, "race_number");
-  const lines = [cardMarkdown.trim(), "", "## コース成績（ファクトのみ）"];
-  const starters = rows
-    .filter((row) => cellString(row, "race_meeting_date") === raceDate && cellNumber(row, "race_number") === raceNo)
-    .sort((a, b) => (cellNumber(a, "horse_number") ?? 99) - (cellNumber(b, "horse_number") ?? 99));
-  for (const horse of starters) {
-    const name = cellString(horse, "horse_name") ?? "";
-    const stats = courseStats.find((item) => item.horse_name === name);
-    lines.push(`### ${dash(cellNumber(horse, "horse_number"))} ${name}`);
-    if (!stats) {
-      lines.push("- コース成績なし");
-      continue;
-    }
-    lines.push(`- ${formatCourseCount("当該コース", stats.same_course)}`);
-    lines.push(`- ${formatCourseCount("関連コース", stats.related_course)}`);
-    lines.push(`- ${formatCourseCount("当該競馬場", stats.same_venue)}`);
-  }
-  return lines.join("\n").trim() + "\n";
+  void courseStats;
+  void entries;
+  void race;
+  return cardMarkdown.trim() + "\n";
 }

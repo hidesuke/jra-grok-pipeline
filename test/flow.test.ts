@@ -62,7 +62,9 @@ describe("有馬記念の通し", () => {
     expect(cardBody.markdown).toContain("テストホースA");
     expect(cardBody.markdown).toContain("| - | - |");
     expect(cardBody.markdown).toContain("過去走");
-    expect(cardBody.markdown).not.toContain("当該コース");
+    expect(cardBody.markdown).toContain("当該コース");
+    expect(cardBody.markdown).toContain("父");
+    expect(cardBody.markdown).toContain("斤量種別");
     expect(cardBody.course_cache.hit).toBe(false);
 
     const notionCalls: Array<{ url: string; body: Record<string, unknown> }> = [];

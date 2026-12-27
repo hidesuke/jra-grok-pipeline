@@ -18,6 +18,10 @@ export function courseStatsKey(raceKey: string): string {
   return `course_stats:${raceKey}`;
 }
 
+export function careerStatsKey(raceKey: string): string {
+  return `career_stats:${raceKey}`;
+}
+
 export function jobKey(raceKey: string): string {
   return `job:${raceKey}`;
 }

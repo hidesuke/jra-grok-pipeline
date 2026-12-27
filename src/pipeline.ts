@@ -1,8 +1,8 @@
 import { cellNumber, cellString, isBashiraTable, tableToObjects, type BashiraTable } from "./bashira.ts";
-import { parseCourseStats } from "./courseStats.ts";
+import { parseCareerStats, parseCourseStats } from "./courseStats.ts";
 import type { Env } from "./env.ts";
 import { loadBabaSummary } from "./babaRoute.ts";
-import { courseCacheKey, courseStatsKey, dayKey, entriesKey, ingestKey, jobKey, notionPagesKey, predictionKey, cardKey } from "./kvKeys.ts";
+import { careerStatsKey, courseCacheKey, courseStatsKey, dayKey, entriesKey, ingestKey, jobKey, notionPagesKey, predictionKey, cardKey } from "./kvKeys.ts";
 import { NotionApiWriter, notionConfigured, predictionPageUrl } from "./notion.ts";
 import { predictionMarkdownProblem } from "./notionMarkdown.ts";
 import { postGrokWebhook, postNotify, raceFailedPayload } from "./notify.ts";
@@ -30,6 +30,7 @@ export interface IngestBody {
   races: BashiraTable;
   entries: Record<string, BashiraTable>;
   course_stats?: Record<string, unknown>;
+  career_stats?: Record<string, unknown>;
   jockey_trainer_stats?: JockeyTrainerStatsDoc;
 }
 
@@ -91,6 +92,8 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
     await writeJson(env.PIPELINE_KV, entriesKey(raceKey), entries);
     const stats = parseCourseStats(body.course_stats?.[raceKey]);
     await writeJson(env.PIPELINE_KV, courseStatsKey(raceKey), stats);
+    const career = parseCareerStats(body.career_stats?.[raceKey]);
+    await writeJson(env.PIPELINE_KV, careerStatsKey(raceKey), career);
     const job: JobRecord = {
       race_key: raceKey,
       date: body.date,
@@ -176,12 +179,14 @@ export async function assembleRaceCard(env: Env, raceKey: string): Promise<Respo
   const migrated = dayStats ?? (await readJockeyTrainerStats(env.PIPELINE_KV));
   const baba = await loadBabaSummary(env, parsed.venueCode, parsed.date);
   const courseStats = (await readJson<ReturnType<typeof parseCourseStats>>(env.PIPELINE_KV, courseStatsKey(raceKey))) ?? [];
+  const careerStats = (await readJson<ReturnType<typeof parseCareerStats>>(env.PIPELINE_KV, careerStatsKey(raceKey))) ?? [];
 
   const card = buildRaceCard({
     raceKey,
     race,
     entries,
     courseStats,
+    careerStats,
     jockeyTrainer: migrated,
     baba,
     courseFeature: cache

@@ -1,0 +1,265 @@
+# Grok Bot との約束
+
+ベース URL は `<WORKER_HOST>`。`/baba` と `/baba/latest` 以外は、Cloudflare Access のサービストークンを付ける。Worker は `Cf-Access-Jwt-Assertion` を検証する。
+
+日付は `YYYY-MM-DD`。`race_key` は `YYYYMMDD-場コード2桁-レース番号2桁`。例: `20261227-06-11`。
+
+## 認証
+
+Access の前段が付けた JWT を Worker でも確かめる。見る項目は署名、`iss`、`aud`、`exp`。サービストークンの JWT は `email` が無く `common_name` がある。
+
+## POST /ingest
+
+Grok Bot が BASHIRA から取ったデータを送る。対象レースは `races` の行どおり。`race_status` が `canceled` の行は外す。
+
+### リクエスト
+
+```json
+{
+  "date": "2026-12-27",
+  "source": "grok-data",
+  "races": {
+    "columns": ["race_status", "race_meeting_date", "race_track", "race_number", "race_name_main", "grade", "race_condition", "race_type", "surface", "distance", "course_side", "turn_direction", "post_time", "race_id", "number_of_runners", "weather", "track_condition"],
+    "rows": []
+  },
+  "entries": {
+    "20261227-06-11": {
+      "columns": ["race_meeting_date", "race_track", "race_number", "horse_number", "horse_name"],
+      "rows": []
+    }
+  },
+  "course_stats": {
+    "20261227-06-11": [
+      {
+        "horse_name": "テストホースA",
+        "same_course": [0, 0, 0, 0, 0, 1],
+        "related_course": [0, 0, 0, 1, 0, 1],
+        "same_venue": [0, 0, 0, 0, 1, 3]
+      }
+    ]
+  },
+  "jockey_trainer_stats": {
+    "schema_version": 1,
+    "updated_at": "2026-12-26T12:00:00+09:00",
+    "data_through": "2026-12-21",
+    "source": "bashira",
+    "jockeys": {},
+    "trainers": {}
+  }
+}
+```
+
+- `races` は `get_races` の応答をそのまま入れる。`tool_version` は 1。
+- `entries` のキーは `race_key`。値は、そのレースで `get_entries` に `recent_runs: { "runs": 10 }` を付けた応答。今回の出走と、各馬の過去最大 10 走が入る。
+- `course_stats` は `get_stats` で馬ごとに数えた成績。配列は長さ 6 の整数で、左から順に並べる。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。
+- `jockey_trainer_stats` は開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。省略時は KV の `stats:jockey_trainer:v1` を使う。
+
+`get_races` で取る列の最低限: `race_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `grade`, `race_condition`, `race_type`, `surface`, `distance`, `course_side`, `turn_direction`, `post_time`, `race_id`, `number_of_runners`, `weather`, `track_condition`。
+
+`get_entries` で取る列の最低限: `entry_status`, `race_meeting_date`, `race_track`, `race_number`, `race_name_main`, `horse_number`, `bracket_number`, `horse_name`, `horse_sex`, `horse_age`, `jockey_name`, `trainer_name`, `weight_to_carry_kg`, `horse_weight`, `horse_weight_difference_with_previous_race`, `official_result`, `finish_time_sec`, `time_difference_with_winner_sec`, `first_corner_position`, `second_corner_position`, `third_corner_position`, `fourth_corner_position`, `last_3f_sec`, `last_3f_rank`, `days_since_last_race`, `blinker`, `surface`, `distance`, `track_condition`, `weather`, `scheduled_horse_count`, `win_odds`, `win_odds_rank`, `grade`, `race_condition`, `race_abnormality`。
+
+### 応答
+
+```json
+{
+  "ok": true,
+  "date": "2026-12-27",
+  "race_keys": ["20261227-06-11"],
+  "enqueued": 1,
+  "grok_enabled": true
+}
+```
+
+`grok_enabled` が false のときは保存だけして、キューには積まない。`enqueued` は 0。
+
+## GET /races?date=
+
+```json
+{
+  "date": "2026-12-27",
+  "race_keys": ["20261227-06-11"],
+  "ingested_at": "2026-12-26T07:50:00.000Z"
+}
+```
+
+未取り込みなら 404。
+
+## GET /race-card?race_key=
+
+馬柱の Markdown。人気とオッズは `-`。コース成績は含めない。馬場は、この fetch の中で JRA 公式から取る。
+
+```json
+{
+  "race_key": "20261227-06-11",
+  "markdown": "# 2026-12-27 中山11R 有馬記念\n...",
+  "course_cache": {
+    "hit": false,
+    "key": "course:1.0:中山:芝:2500:内",
+    "prompt_name": "course_system",
+    "prompt_version": "1.0",
+    "text": null
+  },
+  "prediction_prompt_name": "primary"
+}
+```
+
+`course_cache.hit` が false なら、予想の前にコースの特徴を調べ、`PUT /course-features` で保存する。保存後にもう一度 `/race-card` を取ると、本文に特徴が入る。
+
+## GET /prompt?name=
+
+```json
+{
+  "name": "primary",
+  "version": "1.0",
+  "body": "……",
+  "updated_at": "2026-12-26T00:00:00.000Z"
+}
+```
+
+配布は `PUT /prompt`。本文は `{ "name", "version", "body" }`。
+
+## PUT /course-features
+
+```json
+{
+  "prompt_version": "1.0",
+  "venue": "中山",
+  "surface": "芝",
+  "distance": 2500,
+  "course_side": "内",
+  "text": "コースの特徴の本文"
+}
+```
+
+キーは `course:{prompt_version}:{venue}:{surface}:{distance}:{course_side}`。TTL は 90 日。
+
+`GET /course-features?prompt_version=&venue=&surface=&distance=&course_side=` で読む。無いときは `{ "hit": false, "key": "..." }`。
+
+## POST /predictions
+
+```json
+{
+  "race_key": "20261227-06-11",
+  "prediction": {
+    "markdown": "予想本文",
+    "bets": [1, 5, 8]
+  },
+  "facts": {
+    "summary": "ファクトの要約",
+    "horses": []
+  },
+  "prompt_version": "1.0",
+  "model": "grok"
+}
+```
+
+- `prediction.markdown`: 一次予想の本文。
+- `prediction.bets`: 買い目推奨の馬番。1 以上 18 以下の整数の配列。
+- `facts`: ファクト。形はプロンプト側で決める。Worker は保存する。
+- `prompt_version`: 使ったプロンプトの版。
+- `model`: 使ったモデル名。
+
+応答:
+
+```json
+{
+  "ok": true,
+  "race_key": "20261227-06-11",
+  "stored": true,
+  "notion_written": false,
+  "grok_enabled": true,
+  "skipped_notion_reason": "notion_todo"
+}
+```
+
+Notion への書き込みは未実装。`grok_enabled` が false のときは、遅れて届いた結果を本番ページに書かない。今はどちらも KV に保存するだけ。
+
+## GET /jobs と POST /jobs
+
+`GET /jobs?date=2026-12-27` はその日のジョブ一覧。`GET /jobs?race_key=` は 1 件。`POST /jobs` は `{ "race_key": "..." }` で 1 件を返す。
+
+ジョブの `status` は `queued` / `dispatched` / `completed` / `failed`。
+
+## POST /kick
+
+変則開催の前日に、競馬運用のルーチンが呼ぶ。本文は `{ "date": "2027-01-04" }`。`date` は開催日。省略時は JST の翌日。
+
+`grok_enabled` が true なら、データ取得 Webhook を叩く。
+
+## POST /run
+
+手動実行。`{ "date": "2026-12-27", "race_key": "20261227-06-11" }`。
+
+- `race_key` がある: そのレースだけキューへ戻す。
+- その日のデータがある: その日のレースを積み直す。
+- データが無い: データ取得 Webhook を叩く。
+
+## GET /grok-enabled と PUT /grok-enabled
+
+`PUT` の本文は `{ "grok_enabled": true }`。未設定は false。
+
+## GET /meetings?date=
+
+開催表を見る。`{ "date": "2027-01-04", "meeting": true }`。対象レースの決定には使わない。
+
+## GET /baba と GET /baba/latest
+
+認証なし。JRA 公式からその場で取る。失敗時は 502。古い値は返さない。
+
+## Webhook
+
+Worker から Grok Bot へ送る。`Authorization: Bearer <secret>`。
+
+### データ取得
+
+```json
+{
+  "type": "fetch_race_data",
+  "date": "2026-12-27",
+  "source": "cron"
+}
+```
+
+`source` は `cron` / `kick` / `run`。受け取ったルーチンは BASHIRA を取り、`POST /ingest` する。出馬表がまだなら、少し待って取り直す。
+
+### 予想
+
+```json
+{
+  "type": "predict_race",
+  "race_key": "20261227-06-11",
+  "date": "2026-12-27",
+  "attempt": 1,
+  "course_cache": {
+    "hit": false,
+    "key": "course:1.0:中山:芝:2500:内",
+    "prompt_version": "1.0"
+  }
+}
+```
+
+受け取ったルーチンは次の順で動く。
+
+1. `course_cache.hit` が false なら、`GET /prompt?name=course_system` を取り、コースの特徴を書いて `PUT /course-features` する。
+2. `GET /race-card?race_key=` を取る。
+3. `GET /prompt?name=primary` を取る。
+4. 予想本文、買い目の馬番、ファクトを作り、`POST /predictions` する。
+
+一定時間たっても `POST /predictions` が無いレースは、同じ Webhook を再送する。上限まで失敗したら、競馬運用へ `race_failed` を送る。
+
+## 通知
+
+競馬運用へ送る。
+
+```json
+{
+  "type": "race_failed",
+  "pipeline": "jra-grok-pipeline",
+  "race_key": "20261227-06-11",
+  "attempts": 3,
+  "error": "prediction_timeout",
+  "occurred_at_jst": "2026-12-26T18:00:00+09:00"
+}
+```
+
+`type` は `race_failed` / `data_missing` / `baba_failed`。`data_missing` は 17:30 JST の時点で、翌日が開催日なのに取り込みが無いとき。

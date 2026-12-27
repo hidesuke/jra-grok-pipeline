@@ -30,6 +30,10 @@ export function predictionKey(raceKey: string): string {
   return `prediction:${raceKey}`;
 }
 
+export function notionPagesKey(raceKey: string): string {
+  return `notion:${raceKey}`;
+}
+
 export function promptKey(name: string): string {
   return `prompt:${name}`;
 }

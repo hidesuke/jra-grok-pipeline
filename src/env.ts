@@ -26,6 +26,14 @@ export interface Env {
   NOTIFY_WEBHOOK_URL?: string;
   /** 通知 Webhook の Bearer。 */
   NOTIFY_WEBHOOK_KEY?: string;
+  /** Notion API のトークン。 */
+  NOTION_TOKEN?: string;
+  /** 一次予想 DB の ID。テスト用へ切り替えるときはこの値だけ入れ替える。 */
+  NOTION_PREDICTION_DB_ID?: string;
+  /** ファクト DB の ID。テスト用へ切り替えるときはこの値だけ入れ替える。 */
+  NOTION_FACT_DB_ID?: string;
+  /** 一次予想の URL ひな形。`{race_key}` と `{date}` を置き換える。空なら URL は書かない。 */
+  PREDICTION_URL_TEMPLATE?: string;
   PREDICTION_TIMEOUT_SECONDS?: string;
   PREDICTION_MAX_ATTEMPTS?: string;
   COURSE_PROMPT_NAME?: string;

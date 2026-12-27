@@ -2,11 +2,12 @@ import { cellNumber, cellString, isBashiraTable, tableToObjects, type BashiraTab
 import { parseCourseStats } from "./courseStats.ts";
 import type { Env } from "./env.ts";
 import { loadBabaSummary } from "./babaRoute.ts";
-import { courseCacheKey, courseStatsKey, dayKey, entriesKey, ingestKey, jobKey, predictionKey, cardKey } from "./kvKeys.ts";
-import { TodoNotionWriter, type NotionWriter } from "./notion.ts";
+import { courseCacheKey, courseStatsKey, dayKey, entriesKey, ingestKey, jobKey, notionPagesKey, predictionKey, cardKey } from "./kvKeys.ts";
+import { NotionApiWriter, notionConfigured, predictionPageUrl } from "./notion.ts";
+import { predictionMarkdownProblem } from "./notionMarkdown.ts";
 import { postGrokWebhook, postNotify, raceFailedPayload } from "./notify.ts";
 import { buildFactMarkdown, buildRaceCard, type JockeyTrainerStatsDoc } from "./raceCard.ts";
-import { parseRaceKey, raceKeyOf, venueCodeOf } from "./raceKey.ts";
+import { parseRaceKey, raceKeyOf, venueCodeOf, venueNameOf } from "./raceKey.ts";
 import {
   readCourseCache,
   readGrokEnabled,
@@ -22,8 +23,6 @@ import {
   type PromptRecord,
 } from "./store.ts";
 import { isYmd } from "./time.ts";
-
-const notion: NotionWriter = new TodoNotionWriter();
 
 export interface IngestBody {
   date: string;
@@ -312,16 +311,36 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
   if (!parsed || typeof parsed !== "object") return json({ error: "invalid_body" }, 400);
   const body = parsed as {
     race_key?: string;
-    prediction?: { markdown?: string; bets?: unknown };
+    race_name?: string;
+    markdown?: string;
+    confidence?: string;
+    upset?: string;
+    index_distribution?: string;
+    bets?: unknown;
     facts?: unknown;
     prompt_version?: string;
     model?: string;
   };
   const raceKey = body.race_key?.trim() ?? "";
-  if (!parseRaceKey(raceKey)) return json({ error: "invalid_race_key" }, 400);
-  const markdown = body.prediction?.markdown;
-  const bets = body.prediction?.bets;
+  const parsedKey = parseRaceKey(raceKey);
+  if (!parsedKey) return json({ error: "invalid_race_key" }, 400);
+  const markdown = body.markdown;
+  const bets = body.bets;
+  const raceName = body.race_name?.trim() ?? "";
+  const confidence = body.confidence?.trim() ?? "";
+  const upset = body.upset?.trim() ?? "";
+  const indexDistribution = body.index_distribution?.trim() ?? "";
+  if (!raceName) return json({ error: "missing_race_name" }, 400);
   if (typeof markdown !== "string" || !markdown.trim()) return json({ error: "missing_markdown" }, 400);
+  const markdownProblem = predictionMarkdownProblem(markdown);
+  if (markdownProblem) return json({ error: "invalid_markdown", message: markdownProblem }, 400);
+  if (confidence !== "A" && confidence !== "B" && confidence !== "C") {
+    return json({ error: "invalid_confidence", message: "自信度は A、B、C のどれか。括弧は付けない" }, 400);
+  }
+  if (upset !== "堅実" && upset !== "中波乱" && upset !== "大波乱") {
+    return json({ error: "invalid_upset", message: "波乱度は 堅実、中波乱、大波乱 のどれか。括弧は付けない" }, 400);
+  }
+  if (!indexDistribution) return json({ error: "missing_index_distribution" }, 400);
   if (!Array.isArray(bets) || bets.some((item) => !Number.isInteger(item) || item < 1 || item > 18)) {
     return json({ error: "invalid_bets" }, 400);
   }
@@ -338,30 +357,72 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
     model: body.model.trim(),
     received_at: new Date().toISOString(),
     notion_written: false,
+    race_name: raceName,
+    confidence,
+    upset,
+    index_distribution: indexDistribution,
   };
 
+  let skippedReason: string | null = enabled ? null : "grok_disabled";
   if (enabled) {
-    const card = await readJson<{ markdown?: string; fact_markdown?: string }>(env.PIPELINE_KV, cardKey(raceKey));
-    const parsedKey = parseRaceKey(raceKey)!;
-    await notion.writePrediction({
-      raceKey,
-      markdown,
-      bets: record.bets,
-      promptVersion: record.prompt_version,
-      model: record.model,
-    });
-    await notion.writeFacts({
-      raceKey,
-      date: parsedKey.date,
-      venue: parsedKey.venueCode,
-      raceNo: parsedKey.raceNo,
-      raceCardMarkdown: card?.fact_markdown ?? card?.markdown ?? "",
-      facts: body.facts,
-      promptVersion: record.prompt_version,
-      model: record.model,
-      fetchedAt: record.received_at,
-    });
-    record.notion_written = false;
+    if (!notionConfigured(env)) {
+      return json({ error: "notion_not_configured" }, 503);
+    }
+    const already = await readJson<{ prediction_page_id?: string; fact_page_id?: string }>(
+      env.PIPELINE_KV,
+      notionPagesKey(raceKey),
+    );
+    if (already?.prediction_page_id && already.fact_page_id) {
+      record.notion_written = true;
+    } else {
+      const card = await readJson<{ markdown?: string; fact_markdown?: string }>(env.PIPELINE_KV, cardKey(raceKey));
+      const day = await readJson<DayRecord>(env.PIPELINE_KV, dayKey(parsedKey.date));
+      const venue = venueNameOf(parsedKey.venueCode);
+      const factMarkdown = [
+        card?.fact_markdown ?? card?.markdown ?? "",
+        "",
+        "## Grok Bot のファクト",
+        "",
+        typeof body.facts === "string" ? body.facts : JSON.stringify(body.facts, null, 2),
+      ].join("\n");
+      try {
+        const writer = new NotionApiWriter(env);
+        const factPageId = await writer.writeFacts({
+          raceKey,
+          date: parsedKey.date,
+          venue,
+          raceNo: parsedKey.raceNo,
+          markdown: factMarkdown,
+          source: day?.source || "bashira",
+          promptVersion: record.prompt_version,
+          model: record.model,
+          fetchedAt: day?.ingested_at || record.received_at,
+        });
+        const predictionPageId = await writer.writePrediction({
+          raceKey,
+          raceName,
+          date: parsedKey.date,
+          venue,
+          raceNo: parsedKey.raceNo,
+          markdown,
+          confidence,
+          upset,
+          indexDistribution,
+          pageUrl: predictionPageUrl(env, raceKey, parsedKey.date),
+          factPageId,
+        });
+        await writer.linkFactToPrediction(factPageId, predictionPageId);
+        await writeJson(env.PIPELINE_KV, notionPagesKey(raceKey), {
+          prediction_page_id: predictionPageId,
+          fact_page_id: factPageId,
+        });
+        record.notion_written = true;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(JSON.stringify({ event: "notion_write_failed", race_key: raceKey }));
+        return json({ error: "notion_write_failed", message }, 502);
+      }
+    }
   }
 
   await writeJson(env.PIPELINE_KV, predictionKey(raceKey), record);
@@ -376,9 +437,9 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
     ok: true,
     race_key: raceKey,
     stored: true,
-    notion_written: false,
+    notion_written: record.notion_written,
     grok_enabled: enabled,
-    skipped_notion_reason: enabled ? "notion_todo" : "grok_disabled",
+    skipped_notion_reason: skippedReason,
   });
 }
 

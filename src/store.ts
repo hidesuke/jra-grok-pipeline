@@ -62,6 +62,10 @@ export interface PredictionRecord {
   model: string;
   received_at: string;
   notion_written: boolean;
+  race_name?: string;
+  confidence?: string;
+  upset?: string;
+  index_distribution?: string;
 }
 
 export async function readGrokEnabled(kv: KVNamespace): Promise<boolean> {

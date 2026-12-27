@@ -65,23 +65,91 @@ describe("有馬記念の通し", () => {
     expect(cardBody.markdown).not.toContain("当該コース");
     expect(cardBody.course_cache.hit).toBe(false);
 
-    const prediction = await handlePredictions(
-      new Request("https://example.test/predictions", {
-        method: "POST",
-        body: JSON.stringify({
-          race_key: "20261227-06-11",
-          prediction: { markdown: "## 予想\n本命は1", bets: [1, 2, 3] },
-          facts: { note: "fixture" },
-          prompt_version: "1.0",
-          model: "grok-fixture",
+    const notionCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      notionCalls.push({ url, body });
+      if (url.includes("/query")) return Response.json({ results: [] });
+      if (url.endsWith("/pages") && init?.method === "POST") {
+        const id = notionCalls.filter((call) => call.url.endsWith("/pages")).length === 1 ? "fact-page" : "prediction-page";
+        return Response.json({ id });
+      }
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    env.NOTION_TOKEN = "test-token";
+    env.NOTION_PREDICTION_DB_ID = "prediction-db";
+    env.NOTION_FACT_DB_ID = "fact-db";
+
+    const markdown = [
+      "## レース情報",
+      "有馬記念",
+      "## レース総合判定",
+      "本線",
+      "## 競馬新聞風印予想",
+      "◎1",
+      "## 買い目推奨・馬券戦術",
+      "1-2-3",
+      "## 予想の観点・注目ポイント",
+      "先行",
+      "## 関連コース",
+      "東京芝",
+      "## 展開予想",
+      "平均",
+      "## 指数ランキングと短評",
+      "1位",
+      "---",
+      "## 版のフッター",
+      "プロンプト 1.0",
+    ].join("\n");
+
+    let prediction: Response;
+    try {
+      prediction = await handlePredictions(
+        new Request("https://example.test/predictions", {
+          method: "POST",
+          body: JSON.stringify({
+            race_key: "20261227-06-11",
+            race_name: "有馬記念",
+            markdown,
+            confidence: "B",
+            upset: "中波乱",
+            index_distribution: "標準",
+            bets: [1, 2, 3],
+            facts: { note: "fixture" },
+            prompt_version: "1.0",
+            model: "grok-fixture",
+          }),
         }),
-      }),
-      env,
-    );
+        env,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
     expect(prediction.status).toBe(200);
     const saved = (await prediction.json()) as { ok: boolean; notion_written: boolean };
     expect(saved.ok).toBe(true);
-    expect(saved.notion_written).toBe(false);
+    expect(saved.notion_written).toBe(true);
+    const factCreate = notionCalls.find((call) => call.url.endsWith("/pages") && (call.body.parent as { database_id?: string })?.database_id === "fact-db");
+    const predictionCreate = notionCalls.find(
+      (call) => call.url.endsWith("/pages") && (call.body.parent as { database_id?: string })?.database_id === "prediction-db",
+    );
+    expect(factCreate?.body.properties).toMatchObject({
+      race_key: { rich_text: [{ text: { content: "20261227-06-11" } }] },
+      競馬場: { select: { name: "中山" } },
+      レース番号: { select: { name: "11" } },
+    });
+    expect(predictionCreate?.body.properties).toMatchObject({
+      名前: { title: [{ text: { content: "有馬記念" } }] },
+      自信度: { rich_text: [{ text: { content: "B" } }] },
+      波乱度: { rich_text: [{ text: { content: "中波乱" } }] },
+      レース: { select: { name: "11" } },
+    });
+    expect(JSON.stringify(predictionCreate?.body.properties)).not.toContain("予想結果");
+    const children = predictionCreate?.body.children as Array<{ type: string }>;
+    expect(children.some((block) => block.type === "heading_2")).toBe(true);
+    expect(children.some((block) => block.type === "divider")).toBe(true);
 
     const job = await env.PIPELINE_KV.get("job:20261227-06-11");
     expect(JSON.parse(job ?? "{}").status).toBe("completed");

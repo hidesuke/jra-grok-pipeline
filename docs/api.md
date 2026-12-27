@@ -137,27 +137,52 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 
 ## POST /predictions
 
+Grok Bot が返す値。Worker は KV に保存し、`grok_enabled` が true なら Notion に書く。
+
 ```json
 {
   "race_key": "20261227-06-11",
-  "prediction": {
-    "markdown": "予想本文",
-    "bets": [1, 5, 8]
-  },
+  "race_name": "有馬記念",
+  "markdown": "## レース情報\n...\n## レース総合判定\n...\n## 競馬新聞風印予想\n...\n## 買い目推奨・馬券戦術\n1-5-8\n## 予想の観点・注目ポイント\n...\n## 関連コース\n...\n## 展開予想\n...\n## 指数ランキングと短評\n...\n---\n## 版のフッター\nプロンプト 1.0 / grok",
+  "confidence": "B",
+  "upset": "中波乱",
+  "index_distribution": "指数分布ステータスの値",
+  "bets": [1, 5, 8],
   "facts": {
-    "summary": "ファクトの要約",
-    "horses": []
+    "summary": "ファクトの要約"
   },
   "prompt_version": "1.0",
   "model": "grok"
 }
 ```
 
-- `prediction.markdown`: 一次予想の本文。
-- `prediction.bets`: 買い目推奨の馬番。1 以上 18 以下の整数の配列。
-- `facts`: ファクト。形はプロンプト側で決める。Worker は保存する。
+- `race_name`: レース名。一次予想ページのタイトル。
+- `markdown`: 一次予想の本文。見出しは次の順で、`##` で書く。
+  1. レース情報
+  2. レース総合判定
+  3. 競馬新聞風印予想
+  4. 買い目推奨・馬券戦術（買い目は馬番で書く）
+  5. 予想の観点・注目ポイント
+  6. 関連コース
+  7. 展開予想
+  8. 指数ランキングと短評
+  9. 区切り線（`---`）
+  10. 版のフッター（見出し `## 版のフッター`）
+- `confidence`: 自信度。`A` / `B` / `C`。`【】` は付けない。
+- `upset`: 波乱度。`堅実` / `中波乱` / `大波乱`。`【】` は付けない。
+- `index_distribution`: 指数分布。本文の「指数分布ステータス」と同じ値。
+- `bets`: 買い目推奨の馬番。1 以上 18 以下の整数の配列。
+- `facts`: ファクト。Worker は保存し、ファクトページの本文にも入れる。
 - `prompt_version`: 使ったプロンプトの版。
 - `model`: 使ったモデル名。
+
+見出しがこの順でない、自信度や波乱度が違う、ときは 400。
+
+Worker は見出しを Notion の heading ブロックにする。あとからほかの Bot が、先頭に「結果」、買い目の直後に「二次（深掘り）」、末尾に「パドック診断後」を差し込む。
+
+ファクトページの本文には、`/race-card` が作った馬柱、過去10走、当該コース・関連コース・当該競馬場の成績、それに `facts` を入れる。
+
+一次予想ページの「予想結果」「馬券結果」「メモ」は書かない。URL は `PREDICTION_URL_TEMPLATE` があるときだけ入れる。
 
 応答:
 
@@ -166,13 +191,13 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
   "ok": true,
   "race_key": "20261227-06-11",
   "stored": true,
-  "notion_written": false,
+  "notion_written": true,
   "grok_enabled": true,
-  "skipped_notion_reason": "notion_todo"
+  "skipped_notion_reason": null
 }
 ```
 
-Notion への書き込みは未実装。`grok_enabled` が false のときは、遅れて届いた結果を本番ページに書かない。今はどちらも KV に保存するだけ。
+`grok_enabled` が false のときは Notion に書かない。`skipped_notion_reason` は `grok_disabled`。Notion の secret が無いときは 503。書き込みに失敗したときは 502 で、ジョブは完了にしない。
 
 ## GET /jobs と POST /jobs
 
@@ -243,7 +268,7 @@ Worker から Grok Bot へ送る。`Authorization: Bearer <secret>`。
 1. `course_cache.hit` が false なら、`GET /prompt?name=course_system` を取り、コースの特徴を書いて `PUT /course-features` する。
 2. `GET /race-card?race_key=` を取る。
 3. `GET /prompt?name=primary` を取る。
-4. 予想本文、買い目の馬番、ファクトを作り、`POST /predictions` する。
+4. 本文の Markdown、自信度、波乱度、指数分布、レース名、買い目の馬番、ファクト、プロンプトの版、モデルを作り、`POST /predictions` する。
 
 一定時間たっても `POST /predictions` が無いレースは、同じ Webhook を再送する。上限まで失敗したら、競馬運用へ `race_failed` を送る。
 

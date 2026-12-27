@@ -1,0 +1,62 @@
+{
+  "name": "jra-grok-pipeline",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-27",
+  // fetch ハンドラを AWS 東京（ap-northeast-1）に最も近い Cloudflare 拠点で動かす。
+  // scheduled と queue には効かない。Worker 自体は AWS の中では動かない。
+  "placement": {
+    "region": "aws:ap-northeast-1"
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  // id は書かない。初回デプロイ時に wrangler が自動で作る。
+  "kv_namespaces": [
+    {
+      "binding": "PIPELINE_KV"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "RACE_QUEUE",
+        "queue": "jra-grok-race-queue"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "jra-grok-race-queue",
+        "max_batch_size": 1,
+        "max_batch_timeout": 5,
+        "max_retries": 3,
+        "max_concurrency": 1
+      }
+    ]
+  },
+  // キュー処理と cron から、自分の fetch ハンドラを呼ぶ。馬場の取得は fetch の中だけで行う。
+  "services": [
+    {
+      "binding": "SELF",
+      "service": "jra-grok-pipeline"
+    }
+  ],
+  // Cloudflare の cron は UTC。
+  // 45 7 = 16:45 JST、30 8 = 17:30 JST。
+  // キックは金曜・土曜だけ。見張りは毎日 17:30 に動かし、翌日が開催日のときだけ判定する。
+  "triggers": {
+    "crons": [
+      "45 7 * * FRI",
+      "45 7 * * SAT",
+      "30 8 * * *"
+    ]
+  },
+  "vars": {
+    "PREDICTION_TIMEOUT_SECONDS": "900",
+    "PREDICTION_MAX_ATTEMPTS": "3",
+    "COURSE_PROMPT_NAME": "course_system",
+    "PREDICTION_PROMPT_NAME": "primary"
+  }
+}

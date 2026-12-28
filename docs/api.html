@@ -1336,7 +1336,9 @@ TTL は 90 日。</p>
 <code>###</code> は heading_3、<code>####</code> は heading_4。<code>#####</code> 以上は heading_4 に丸める。
 フェンス付きコード（<code>```</code> または <code>~~~</code>）は code ブロックにする。
 言語は Notion が受け付ける値に直し、<code>mermaid</code> はそのまま、未知の言語は <code>plain text</code>。
-コードの中では見出しやリストを解釈しない。
+行頭の <code>&gt;</code> （<code>&gt; </code> でも <code>&gt;</code> でも）は quote ブロックにする。<code>&gt;</code> の後ろは段落と同じインライン書式（<code>**太字**</code>）を解釈する。
+連続する引用行は、段落と同じく改行でつないで 1 つの quote にする。
+コードの中では見出しやリストや引用を解釈しない。
 あとからほかの Bot が、先頭に「結果」、買い目の直後に「二次（深掘り）」、末尾に「パドック診断後」を差し込む。</p>
 <p>ファクトページの本文には、<code>/race-card</code> が作った馬柱、過去10走、当該コース・関連コース・当該競馬場の成績、それに <code>facts</code> を入れる。
 一次予想ページの「予想結果」「馬券結果」「メモ」は書かない。URL は <code>PREDICTION_URL_TEMPLATE</code> があるときだけ入れる。</p>

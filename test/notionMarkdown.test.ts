@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { markdownToBlocks, predictionMarkdownProblem } from "../src/notionMarkdown.ts";
+import { PLACE_RATE_NOTE } from "../src/placeRate.ts";
 
 const markdown = `## レース情報
 中山11R
@@ -109,5 +110,118 @@ describe("Markdown から Notion ブロック", () => {
     expect(blocks[1]).toMatchObject({ type: "numbered_list_item" });
     expect(blocks[2]).toMatchObject({ type: "table" });
     expect(JSON.stringify(blocks[0])).toContain("\"bold\":true");
+  });
+
+  it("太字付きの引用行を quote にし、> は残さない", () => {
+    const blocks = markdownToBlocks("> **【指数サマリー】** 最高指数: 90点 / 指数分布: 標準");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "quote",
+      quote: {
+        rich_text: [
+          { text: { content: "【指数サマリー】" }, annotations: { bold: true } },
+          { text: { content: " 最高指数: 90点 / 指数分布: 標準" } },
+        ],
+      },
+    });
+    expect(JSON.stringify(blocks)).not.toContain("> ");
+  });
+
+  it("連続する引用行は改行でつないで 1 つの quote にする", () => {
+    const blocks = markdownToBlocks(["> 一行目", "> **二行目**", "続きの段落"].join("\n"));
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatchObject({
+      type: "quote",
+      quote: {
+        rich_text: [{ text: { content: "一行目\n" } }, { text: { content: "二行目" }, annotations: { bold: true } }],
+      },
+    });
+    expect(blocks[1]).toMatchObject({
+      type: "paragraph",
+      paragraph: { rich_text: [{ text: { content: "続きの段落" } }] },
+    });
+  });
+
+  it("コードブロックの中の > は quote にしない", () => {
+    const blocks = markdownToBlocks(
+      ["```", "> 引用ではない", "```", "```mermaid", "> xychart の注記", "```", "> 本物の引用"].join("\n"),
+    );
+    expect(blocks[0]).toMatchObject({
+      type: "code",
+      code: { language: "plain text", rich_text: [{ text: { content: "> 引用ではない" } }] },
+    });
+    expect(blocks[1]).toMatchObject({
+      type: "code",
+      code: { language: "mermaid", rich_text: [{ text: { content: "> xychart の注記" } }] },
+    });
+    expect(blocks[2]).toMatchObject({
+      type: "quote",
+      quote: { rich_text: [{ text: { content: "本物の引用" } }] },
+    });
+  });
+
+  it("> の後ろに空白が無くても quote にする", () => {
+    const blocks = markdownToBlocks(">空白なしの引用");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "quote",
+      quote: { rich_text: [{ text: { content: "空白なしの引用" } }] },
+    });
+  });
+
+  it("引用が 2000 文字を超えたら text を分ける", () => {
+    const body = `${"あ".repeat(2000)}い`;
+    const blocks = markdownToBlocks(`> ${body}`);
+    const rich = (blocks[0] as unknown as { quote: { rich_text: Array<{ text: { content: string } }> } }).quote.rich_text;
+    expect(blocks[0]?.type).toBe("quote");
+    expect(rich).toHaveLength(2);
+    expect(rich[0]?.text.content).toHaveLength(2000);
+    expect(rich[1]?.text.content).toBe("い");
+  });
+
+  it("複勝率注記を含む予想本文のサマリーと注記を quote にする", () => {
+    const prediction = [
+      "## レース情報",
+      "中山11R",
+      "## レース総合判定",
+      "本線",
+      "## 競馬新聞風印予想",
+      "◎1",
+      "## 買い目推奨・馬券戦術",
+      "1-2-3",
+      "## 予想の観点・注目ポイント",
+      "先行",
+      "## 関連コース",
+      "東京芝",
+      "## 展開予想",
+      "平均",
+      "## 指数ランキングと短評",
+      "> **【指数サマリー】** 最高指数: 90点 / 指数分布: 標準",
+      PLACE_RATE_NOTE,
+      "```mermaid",
+      "xychart-beta",
+      "  title 指数",
+      "```",
+      "#### 1位 1 テストホースA（先行）90点・複勝率 33%",
+      "---",
+      "## 版のフッター",
+      "プロンプト 1.0",
+    ].join("\n");
+    expect(predictionMarkdownProblem(prediction)).toBeNull();
+    const blocks = markdownToBlocks(prediction);
+    const quotes = blocks.filter((block) => block.type === "quote");
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0]).toMatchObject({
+      type: "quote",
+      quote: {
+        rich_text: [
+          { text: { content: "【指数サマリー】" }, annotations: { bold: true } },
+          { text: { content: " 最高指数: 90点 / 指数分布: 標準\n複勝率は指数から計算した参考値です（Dify版で較正）。" } },
+        ],
+      },
+    });
+    expect(blocks.some((block) => block.type === "code")).toBe(true);
+    expect(blocks.some((block) => block.type === "heading_4")).toBe(true);
+    expect(JSON.stringify(quotes)).not.toContain("> ");
   });
 });

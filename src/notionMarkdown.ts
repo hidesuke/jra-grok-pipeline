@@ -189,12 +189,24 @@ function codeRichText(content: string): RichText[] {
   return chunks;
 }
 
+/**
+ * 行頭の `>` を引用行として読む。
+ * `> ` の後ろ、または `>` の直後から本文を取る。引用行でなければ null。
+ */
+function quoteText(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith(">")) return null;
+  const rest = trimmed.slice(1);
+  return rest.startsWith(" ") ? rest.slice(1) : rest;
+}
+
 function isBlockStart(line: string): boolean {
   return Boolean(
     headingLevel(line) ||
       isDivider(line) ||
       tableCells(line) ||
       fenceOpen(line) ||
+      quoteText(line) !== null ||
       /^\s*[-*]\s+/.test(line) ||
       /^\s*\d+\.\s+/.test(line),
   );
@@ -219,8 +231,9 @@ function isTableSeparator(cells: string[]): boolean {
 
 /**
  * Markdown を Notion のブロックへ変換する。
- * 見出し、区切り線、箇条書き、番号付き、表、コード、段落を扱う。
+ * 見出し、区切り線、箇条書き、番号付き、表、コード、引用、段落を扱う。
  * #### は heading_4。##### 以上は heading_4 に丸める。
+ * 行頭の `>` は quote。連続する引用行は、段落と同じく改行でつないで 1 ブロックにする。
  */
 export function markdownToBlocks(markdown: string): NotionBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -296,6 +309,19 @@ export function markdownToBlocks(markdown: string): NotionBlock[] {
     if (numbered) {
       blocks.push(block("numbered_list_item", { rich_text: inlineRichText(numbered[1]) }));
       index += 1;
+      continue;
+    }
+    const quoted = quoteText(line);
+    if (quoted !== null) {
+      const quote: string[] = [quoted];
+      index += 1;
+      while (index < lines.length) {
+        const next = quoteText(lines[index] ?? "");
+        if (next === null) break;
+        quote.push(next);
+        index += 1;
+      }
+      blocks.push(block("quote", { rich_text: inlineRichText(quote.join("\n")) }));
       continue;
     }
     const paragraph: string[] = [line.trim()];

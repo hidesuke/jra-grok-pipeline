@@ -8,9 +8,13 @@ import { markdownToBlocks, type NotionBlock } from "./notionMarkdown.ts";
 
 const NOTION_API = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
+/** ページ先頭への挿入だけ、`position.start` がある版を使う。ほかの呼び出しは 2022-06-28 のまま。 */
+const NOTION_VERSION_INSERT_START = "2026-03-11";
 const CHILDREN_LIMIT = 100;
 const RATE_LIMIT_ATTEMPTS = 5;
 const RATE_LIMIT_MAX_WAIT_MS = 15_000;
+const MORNING_ODDS_HEADING = "朝の単勝オッズ";
+const HEADING_TYPES = new Set(["heading_1", "heading_2", "heading_3"]);
 
 export type NotionWriteMode = "updated" | "created";
 
@@ -149,6 +153,7 @@ async function notionFetch(
   path: string,
   init: RequestInit,
   fetchImpl: typeof fetch,
+  notionVersion = NOTION_VERSION,
 ): Promise<Record<string, unknown>> {
   const token = env.NOTION_TOKEN?.trim() ?? "";
   for (let attempt = 0; attempt < RATE_LIMIT_ATTEMPTS; attempt++) {
@@ -156,7 +161,7 @@ async function notionFetch(
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
-        "Notion-Version": NOTION_VERSION,
+        "Notion-Version": notionVersion,
         "Content-Type": "application/json",
       },
     });
@@ -185,9 +190,49 @@ async function appendChildren(env: Env, pageId: string, blocks: NotionBlock[], f
   }
 }
 
-/** 子ブロックをページングして全部集める。削除は集めたあとに行う。 */
-async function listChildIds(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<string[]> {
+interface ChildBlock {
+  id: string;
+  type: string;
+  headingText: string;
+}
+
+function richTextPlain(value: unknown): string {
+  if (!Array.isArray(value)) return "";
+  return value
+    .map((item) => {
+      if (!item || typeof item !== "object") return "";
+      const rec = item as { plain_text?: unknown; text?: { content?: unknown } };
+      if (typeof rec.plain_text === "string") return rec.plain_text;
+      if (typeof rec.text?.content === "string") return rec.text.content;
+      return "";
+    })
+    .join("");
+}
+
+function headingTextOf(block: Record<string, unknown>, type: string): string {
+  if (!HEADING_TYPES.has(type)) return "";
+  const payload = block[type];
+  if (!payload || typeof payload !== "object") return "";
+  return richTextPlain((payload as { rich_text?: unknown }).rich_text).trim();
+}
+
+function isMorningOddsHeading(block: ChildBlock): boolean {
+  return HEADING_TYPES.has(block.type) && block.headingText === MORNING_ODDS_HEADING;
+}
+
+function childIdsFromAppend(body: Record<string, unknown>): string[] {
+  const results = Array.isArray(body.results) ? body.results : [];
   const ids: string[] = [];
+  for (const item of results) {
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === "string" && id) ids.push(id);
+  }
+  return ids;
+}
+
+/** 子ブロックをページングして全部集める。削除は集めたあとに行う。 */
+async function listChildBlocks(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<ChildBlock[]> {
+  const blocks: ChildBlock[] = [];
   let cursor: string | undefined;
   do {
     const params = new URLSearchParams({ page_size: String(CHILDREN_LIMIT) });
@@ -195,27 +240,108 @@ async function listChildIds(env: Env, pageId: string, fetchImpl: typeof fetch): 
     const body = await notionFetch(env, `/blocks/${pageId}/children?${params.toString()}`, { method: "GET" }, fetchImpl);
     const results = Array.isArray(body.results) ? body.results : [];
     for (const item of results) {
-      const id = (item as { id?: unknown }).id;
-      if (typeof id === "string" && id) ids.push(id);
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const id = rec.id;
+      if (typeof id !== "string" || !id) continue;
+      const type = typeof rec.type === "string" ? rec.type : "";
+      blocks.push({ id, type, headingText: headingTextOf(rec, type) });
     }
     const hasMore = body.has_more === true;
     const next = typeof body.next_cursor === "string" ? body.next_cursor : "";
     cursor = hasMore && next ? next : undefined;
   } while (cursor);
-  return ids;
+  return blocks;
+}
+
+async function listChildIds(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<string[]> {
+  const blocks = await listChildBlocks(env, pageId, fetchImpl);
+  return blocks.map((block) => block.id);
+}
+
+async function deleteBlocks(env: Env, ids: string[], fetchImpl: typeof fetch): Promise<void> {
+  for (const id of ids) {
+    await notionFetch(env, `/blocks/${id}`, { method: "DELETE" }, fetchImpl);
+  }
 }
 
 async function clearBlockChildren(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<void> {
   const ids = await listChildIds(env, pageId, fetchImpl);
-  for (const id of ids) {
-    await notionFetch(env, `/blocks/${id}`, { method: "DELETE" }, fetchImpl);
-  }
+  await deleteBlocks(env, ids, fetchImpl);
 }
 
 async function replacePageBody(env: Env, pageId: string, markdown: string, fetchImpl: typeof fetch): Promise<void> {
   await clearBlockChildren(env, pageId, fetchImpl);
   const blocks = markdownToBlocks(markdown);
   if (blocks.length > 0) await appendChildren(env, pageId, blocks, fetchImpl);
+}
+
+/**
+ * 保存見出しの直前へ新しい本文を入れる。
+ * 直前ブロックがあるときは `after` でつなぎ、100 件を超えたら直前に入れた末尾を次の `after` にする。
+ * 見出しが先頭のときは `after` で先頭へ入れられないので、先頭挿入を使う。
+ */
+async function insertChildrenBeforeKept(
+  env: Env,
+  pageId: string,
+  blocks: NotionBlock[],
+  predecessorId: string | null,
+  fetchImpl: typeof fetch,
+): Promise<void> {
+  let afterId = predecessorId;
+  let insertAtStart = predecessorId == null;
+  for (let i = 0; i < blocks.length; i += CHILDREN_LIMIT) {
+    const chunk = blocks.slice(i, i + CHILDREN_LIMIT);
+    const payload: Record<string, unknown> = { children: chunk };
+    let version = NOTION_VERSION;
+    if (insertAtStart) {
+      payload.position = { type: "start" };
+      version = NOTION_VERSION_INSERT_START;
+    } else if (afterId) {
+      payload.after = afterId;
+    }
+    const body = await notionFetch(
+      env,
+      `/blocks/${pageId}/children`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      fetchImpl,
+      version,
+    );
+    const created = childIdsFromAppend(body);
+    if (created.length === 0) throw new Error("notion_failed:inserted_block_id_missing");
+    afterId = created[created.length - 1] ?? afterId;
+    insertAtStart = false;
+  }
+}
+
+/**
+ * ファクトページの本文を書き直す。
+ * 「朝の単勝オッズ」見出しがあれば、そのブロック以降は残し、新しい本文をその前へ入れる。
+ */
+async function replaceFactPageBody(env: Env, pageId: string, markdown: string, fetchImpl: typeof fetch): Promise<void> {
+  const children = await listChildBlocks(env, pageId, fetchImpl);
+  const headingIndex = children.findIndex(isMorningOddsHeading);
+  const blocks = markdownToBlocks(markdown);
+
+  if (headingIndex < 0) {
+    await deleteBlocks(
+      env,
+      children.map((block) => block.id),
+      fetchImpl,
+    );
+    if (blocks.length > 0) await appendChildren(env, pageId, blocks, fetchImpl);
+    return;
+  }
+
+  const predecessorId = headingIndex > 0 ? (children[headingIndex - 1]?.id ?? null) : null;
+  if (blocks.length > 0) {
+    await insertChildrenBeforeKept(env, pageId, blocks, predecessorId, fetchImpl);
+  }
+  await deleteBlocks(
+    env,
+    children.slice(0, headingIndex).map((block) => block.id),
+    fetchImpl,
+  );
 }
 
 async function findFactPageId(env: Env, raceKey: string, fetchImpl: typeof fetch): Promise<string | null> {
@@ -291,7 +417,7 @@ export class NotionApiWriter implements NotionWriter {
       { method: "PATCH", body: JSON.stringify({ properties: factProperties(input) }) },
       this.fetchImpl,
     );
-    await replacePageBody(this.env, pageId, input.markdown, this.fetchImpl);
+    await replaceFactPageBody(this.env, pageId, input.markdown, this.fetchImpl);
   }
 
   async writePrediction(input: PredictionWriteInput): Promise<string> {

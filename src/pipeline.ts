@@ -29,12 +29,30 @@ import { isYmd } from "./time.ts";
 export interface IngestBody {
   date: string;
   source?: string;
+  force?: boolean;
   races: BashiraTable;
   entries: Record<string, BashiraTable>;
   course_stats?: Record<string, unknown>;
   career_stats?: Record<string, unknown>;
   external_runs?: Record<string, unknown>;
   jockey_trainer_stats?: JockeyTrainerStatsDoc;
+}
+
+function freshQueuedJob(raceKey: string, date: string): JobRecord {
+  return {
+    race_key: raceKey,
+    date,
+    status: "queued",
+    attempts: 0,
+    dispatched_at: null,
+    completed_at: null,
+    last_error: null,
+  };
+}
+
+function shouldSkipExistingJob(job: JobRecord | null, force: boolean): boolean {
+  if (force || !job) return false;
+  return job.status === "dispatched" || job.status === "completed" || job.status === "failed";
 }
 
 function json(data: unknown, status = 200): Response {
@@ -77,9 +95,12 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
   if (!isYmd(body.date)) return json({ error: "invalid_date" }, 400);
   if (!isBashiraTable(body.races)) return json({ error: "invalid_races" }, 400);
   if (!body.entries || typeof body.entries !== "object") return json({ error: "invalid_entries" }, 400);
+  const force = body.force === true;
 
   const raceRows = tableToObjects(body.races).filter((row) => cellString(row, "race_status") !== "canceled");
   const raceKeys: string[] = [];
+  const enqueueKeys: string[] = [];
+  const skippedExisting: string[] = [];
   for (const row of raceRows) {
     const date = cellString(row, "race_meeting_date");
     const track = cellString(row, "race_track");
@@ -99,16 +120,21 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
     await writeJson(env.PIPELINE_KV, careerStatsKey(raceKey), career);
     const external = parseExternalRuns(body.external_runs?.[raceKey]);
     await writeJson(env.PIPELINE_KV, externalRunsKey(raceKey), external);
-    const job: JobRecord = {
-      race_key: raceKey,
-      date: body.date,
-      status: "queued",
-      attempts: 0,
-      dispatched_at: null,
-      completed_at: null,
-      last_error: null,
-    };
-    await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
+
+    const existing = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
+    if (shouldSkipExistingJob(existing, force)) {
+      skippedExisting.push(raceKey);
+      continue;
+    }
+    if (!force && existing?.status === "queued") {
+      if (existing.last_error === "grok_disabled") {
+        existing.last_error = null;
+        await writeJson(env.PIPELINE_KV, jobKey(raceKey), existing);
+      }
+    } else {
+      await writeJson(env.PIPELINE_KV, jobKey(raceKey), freshQueuedJob(raceKey, body.date));
+    }
+    enqueueKeys.push(raceKey);
   }
 
   if (raceKeys.length === 0) return json({ error: "no_races" }, 400);
@@ -129,9 +155,11 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
 
   const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   if (enabled) {
-    await env.RACE_QUEUE.sendBatch(raceKeys.map((race_key) => ({ body: { race_key } })));
+    if (enqueueKeys.length > 0) {
+      await env.RACE_QUEUE.sendBatch(enqueueKeys.map((race_key) => ({ body: { race_key } })));
+    }
   } else {
-    for (const raceKey of raceKeys) {
+    for (const raceKey of enqueueKeys) {
       const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
       if (!job) continue;
       job.last_error = "grok_disabled";
@@ -143,7 +171,8 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
     ok: true,
     date: body.date,
     race_keys: raceKeys,
-    enqueued: enabled ? raceKeys.length : 0,
+    enqueued: enabled ? enqueueKeys.length : 0,
+    skipped_existing: skippedExisting,
     grok_enabled: enabled,
   });
 }

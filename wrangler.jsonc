@@ -11,6 +11,10 @@
     "enabled": true,
     "traces": {
       "enabled": true
+    },
+    // エラーの一覧（Issues）。ダッシュボードでオンにしても再デプロイで消えるので wrangler にも書く
+    "issues": {
+      "enabled": true
     }
   },
   // id は書かない。初回デプロイ時に wrangler が自動で作る。

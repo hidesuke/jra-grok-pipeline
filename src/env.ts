@@ -26,7 +26,7 @@ export interface Env {
   GROK_PREDICT_WEBHOOK_URL?: string;
   /** 予想 Webhook の Bearer。 */
   GROK_PREDICT_WEBHOOK_KEY?: string;
-  /** 競馬運用への通知 Webhook。 */
+  /** 運用側への通知 Webhook。 */
   NOTIFY_WEBHOOK_URL?: string;
   /** 通知 Webhook の Bearer。 */
   NOTIFY_WEBHOOK_KEY?: string;

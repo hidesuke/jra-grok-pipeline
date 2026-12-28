@@ -1,6 +1,5 @@
 export const GROK_ENABLED_KEY = "grok_enabled";
 export const JOCKEY_TRAINER_STATS_KEY = "stats:jockey_trainer:v1";
-export const JOCKEY_TRAINER_STATS_PREV_KEY = "stats:jockey_trainer:v1:prev";
 
 export function ingestKey(date: string): string {
   return `ingest:${date}`;

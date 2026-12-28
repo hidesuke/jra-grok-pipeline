@@ -1,18 +1,9 @@
-import type { BashiraTable } from "./bashira.ts";
-import type { CourseCount } from "./courseStats.ts";
 import type { JockeyTrainerStatsDoc } from "./raceCard.ts";
 import {
   COURSE_CACHE_TTL_SECONDS,
   GROK_ENABLED_KEY,
   JOCKEY_TRAINER_STATS_KEY,
-  cardKey,
   courseCacheKey,
-  courseStatsKey,
-  dayKey,
-  entriesKey,
-  ingestKey,
-  jobKey,
-  predictionKey,
   promptKey,
 } from "./kvKeys.ts";
 
@@ -130,14 +121,3 @@ export async function writeCourseCache(kv: KVNamespace, record: CourseCacheRecor
 export async function readJockeyTrainerStats(kv: KVNamespace): Promise<JockeyTrainerStatsDoc | null> {
   return readJson<JockeyTrainerStatsDoc>(kv, JOCKEY_TRAINER_STATS_KEY);
 }
-
-export {
-  cardKey,
-  courseStatsKey,
-  dayKey,
-  entriesKey,
-  ingestKey,
-  jobKey,
-  predictionKey,
-};
-export type { BashiraTable, CourseCount };

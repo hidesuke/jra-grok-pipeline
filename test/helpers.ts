@@ -2,13 +2,16 @@ import type { Env, RaceQueueMessage } from "../src/env.ts";
 
 export class MemoryKv {
   store = new Map<string, string>();
+  ttls = new Map<string, number>();
 
   async get(key: string): Promise<string | null> {
     return this.store.get(key) ?? null;
   }
 
-  async put(key: string, value: string): Promise<void> {
+  async put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> {
     this.store.set(key, value);
+    if (options?.expirationTtl != null) this.ttls.set(key, options.expirationTtl);
+    else this.ttls.delete(key);
   }
 }
 

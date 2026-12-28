@@ -23,6 +23,7 @@ JavaScript が使えない環境では [docs/api.html](docs/api.html) を開い�
 ```bash
 npm install
 npm test
+npm run coverage
 npm run typecheck
 npm run lint:openapi
 npm run build:api-html

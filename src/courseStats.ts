@@ -1,5 +1,3 @@
-import { cellNumber, cellString, type RowObject } from "./bashira.ts";
-
 export interface CourseCount {
   horse_name: string;
   same_course: number[] | null;
@@ -71,12 +69,4 @@ export function parseCareerStats(value: unknown): CareerCount[] {
 export function formatCareerCount(item: CareerCount): string {
   const starts = item.starts == null ? "" : ` / 出走${item.starts}`;
   return `${item.record.join("-")}${starts}`;
-}
-
-export function horseNameOf(row: RowObject): string {
-  return cellString(row, "horse_name") ?? "";
-}
-
-export function horseNumberOf(row: RowObject): number | null {
-  return cellNumber(row, "horse_number");
 }

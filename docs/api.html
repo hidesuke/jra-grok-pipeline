@@ -1296,7 +1296,7 @@ TTL は 90 日。</p>
 <h3><span class="badge badge-post">POST</span> <code>/predictions</code></h3>
 <p class="op-summary">一次予想を保存する</p>
 </header>
-<div class="md"><p>Grok Bot が返す値。Worker は KV に保存し、<code>grok_enabled</code> が true なら Notion に書く。</p>
+<div class="md"><p>Grok Bot が返す値。Worker は本文の「指数ランキングと短評」へ複勝率を併記してから KV に保存し、<code>grok_enabled</code> が true なら Notion に書く。</p>
 <ul>
 <li><code>race_name</code>: レース名。一次予想ページのタイトル。</li>
 <li><code>markdown</code>: 一次予想の本文。見出しは次の順で、<code>##</code> で書く。<ol>
@@ -1320,7 +1320,15 @@ TTL は 90 日。</p>
 <li><code>prompt_version</code>: 使ったプロンプトの版。</li>
 <li><code>model</code>: 使ったモデル名。</li>
 </ul>
-<p>見出しがこの順でない、自信度や波乱度が違う、ときは 400。
+<p>見出しがこの順でない、自信度や波乱度が違う、ときは 400。</p>
+<p>保存の前に、Worker が「指数ランキングと短評」の各馬見出しへ複勝率を併記する。
+対象は、その節で指数（<code>N点</code>）が読めた馬。出走情報の <code>race_abnormality</code> で取消・除外が分かるときは、その馬を除く。分からなければ見出しの馬を使う。
+勝率は <code>p_i = exp(β×指数_i) / Σ exp(β×指数_j)</code>。β は KV の <code>place_rate_beta</code>。無いとき、または数値でない・0 以下のときは <code>0.1321</code>。
+8 頭以上は 3 着内確率（ハービル式）、5〜7 頭は 2 着内確率。表示名はどちらも「複勝率」。4 頭以下は併記しない。
+見出しの <code>N点</code> の直後へ <code>・複勝率 33%</code> のように整数％（四捨五入）を入れ、指数サマリーの引用行の直後へ <code>&gt; 複勝率は指数から計算した参考値です（Dify版で較正）。</code> を足す。
+見出しは「順位・馬番・馬名（…）・N点」まで読めればよい。単勝、印（<code>👑特出</code> と <code>★注目穴</code> の両方を含む）、行末の空白など、点数より後ろはそのまま残す。
+見出しが読めない、頭数が合わないときは本文をそのまま保存する。すでに「複勝率」がある見出しは変えない。
+この値は買い目の判定には使わない。
 400 の <code>error</code> は <code>invalid_json</code>、<code>invalid_body</code>、<code>invalid_race_key</code>、<code>missing_race_name</code>、
 <code>missing_markdown</code>、<code>invalid_markdown</code>、<code>invalid_confidence</code>、<code>invalid_upset</code>、
 <code>missing_index_distribution</code>、<code>invalid_bets</code>、<code>missing_prompt_or_model</code>、<code>missing_facts</code>。</p>
@@ -1358,7 +1366,8 @@ Notion の secret が無いときは 503。書き込みに失敗したときは 
 <div class="table-wrap"><table class="schema">
 <thead><tr><th>項目</th><th>型</th><th>説明</th></tr></thead>
 <tbody><tr><td><code>race_key</code> <span class="req">必須</span></td><td><code>RaceKey</code> string</td><td><p><code>YYYYMMDD-場コード2桁-レース番号2桁</code>。レース番号は 1 以上 12 以下。</p>
-<p class="notes">pattern <code>^\d{8}-\d{2}-\d{2}$</code></p></td></tr><tr><td><code>race_name</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>markdown</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>confidence</code> <span class="req">必須</span></td><td>string enum (<code>A</code>, <code>B</code>, <code>C</code>)</td><td></td></tr><tr><td><code>upset</code> <span class="req">必須</span></td><td>string enum (<code>堅実</code>, <code>中波乱</code>, <code>大波乱</code>)</td><td></td></tr><tr><td><code>index_distribution</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>bets</code> <span class="req">必須</span></td><td>array of integer</td><td><p class="notes">minimum 1 · maximum 18</p></td></tr><tr><td><code>facts</code> <span class="req">必須</span></td><td>任意の値</td><td></td></tr><tr><td><code>prompt_version</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>model</code> <span class="req">必須</span></td><td>string</td><td></td></tr></tbody>
+<p class="notes">pattern <code>^\d{8}-\d{2}-\d{2}$</code></p></td></tr><tr><td><code>race_name</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>markdown</code> <span class="req">必須</span></td><td>string</td><td><p>一次予想の本文。保存時に Worker が「指数ランキングと短評」へ複勝率（参考値）を併記する。</p>
+</td></tr><tr><td><code>confidence</code> <span class="req">必須</span></td><td>string enum (<code>A</code>, <code>B</code>, <code>C</code>)</td><td></td></tr><tr><td><code>upset</code> <span class="req">必須</span></td><td>string enum (<code>堅実</code>, <code>中波乱</code>, <code>大波乱</code>)</td><td></td></tr><tr><td><code>index_distribution</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>bets</code> <span class="req">必須</span></td><td>array of integer</td><td><p class="notes">minimum 1 · maximum 18</p></td></tr><tr><td><code>facts</code> <span class="req">必須</span></td><td>任意の値</td><td></td></tr><tr><td><code>prompt_version</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>model</code> <span class="req">必須</span></td><td>string</td><td></td></tr></tbody>
 </table></div>
 <p>追加の項目: 任意の値</p>
 <details>

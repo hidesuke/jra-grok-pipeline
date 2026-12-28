@@ -15,6 +15,7 @@ Grok Bot 版の一次予想を受け持つ Cloudflare Worker です。古い Wor
 - 毎日 17:30 JST に、翌日が開催日で取り込みが無いときデータ未着を見張る。`grok_enabled` が false のときは送らない
 - `/baba` と `/baba/latest` で JRA 公式の馬場を返す
 - 予想とファクトを Notion の一次予想 DB とファクト DB に書く
+- `POST /predictions` で受け取った本文の「指数ランキングと短評」へ、指数から計算した複勝率（参考値）を併記する。買い目の判定には使わない
 - `/run` で日付またはレースを指定してやり直す。`POST` でも `GET` でもよい
 - `GET /meetings` で開催日かどうかを返す。対象レースの決定には使わない
 - 予想の失敗、データ未着、馬場の取得失敗を通知する
@@ -56,6 +57,7 @@ KV の移行は完了しています。騎手・調教師成績 `stats:jockey_tr
 | キー | 用途 |
 | --- | --- |
 | `grok_enabled` | 予想パイプラインの有効・無効 |
+| `place_rate_beta` | 複勝率計算の β。無いとき、または数値でない・0 以下のときは 0.1321 |
 | `stats:jockey_trainer:v1` | 騎手・調教師成績。開催日ごとの保存が無いときに馬柱が読む |
 | `stats:jockey_trainer:v1:prev` | 直前の騎手・調教師成績。退避用。馬柱は開催日キーと `stats:jockey_trainer:v1` を読む |
 | `stats:jockey_trainer:day:{date}` | 開催日ごとの騎手・調教師成績。`POST /ingest` で入る |

@@ -18,6 +18,7 @@
     }
   },
   // id は書かない。新しく立ち上げるときは初回デプロイで wrangler が作る。本番の名前空間は既にある。
+  // キーの一覧は README。複勝率の β は place_rate_beta。無いときはコードの既定値 0.1321。
   "kv_namespaces": [
     {
       "binding": "PIPELINE_KV"

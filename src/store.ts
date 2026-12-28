@@ -28,6 +28,8 @@ export interface JobRecord {
   last_error: string | null;
   /** grok_enabled が古く false と読めたときの積み直し回数。 */
   disabled_retries?: number;
+  /** 手動実行の世代。POST /run のたびに増やす。 */
+  generation?: number;
 }
 
 export interface DayRecord {

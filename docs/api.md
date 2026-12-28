@@ -251,11 +251,15 @@ KV のページ ID があっても、Notion 上でアーカイブ済み、また
 
 ## POST /run
 
-手動実行。`{ "date": "2026-12-27", "race_key": "20261227-06-11" }`。
+手動実行。やり直しが目的。`{ "date": "2026-12-27", "race_key": "20261227-06-11" }`。
 
 - `race_key` がある: そのレースだけキューへ戻す。
 - その日のデータがある: その日のレースを積み直す。
 - データが無い: データ取得 Webhook を叩く。
+
+対象レースのジョブは、`completed` / `failed` / `grok_disabled` を問わず初期状態に戻す。`attempts` は 0、`last_error` は null、`completed_at` と `dispatched_at` は無し、`disabled_retries` は 0。そのうえでキューへ積み、予想 Webhook を必ず飛ばす。
+
+キューのメッセージには手動実行の `generation` を載せる。コンシューマーは、その世代のジョブなら完了済みでも処理を進める。`generation` の無いメッセージは、これまでどおり完了済み・失敗済みを飛ばす。cron と `/ingest` の重複配信対策は変えない。
 
 ## GET /grok-enabled と PUT /grok-enabled
 

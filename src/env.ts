@@ -1,6 +1,10 @@
-/** キューに積む本文。race_key 以外は載せない。 */
+/**
+ * キューに積む本文。
+ * 通常経路は race_key だけ。手動実行のやり直しだけ generation を載せる。
+ */
 export interface RaceQueueMessage {
   race_key: string;
+  generation?: number;
 }
 
 export interface Env {

@@ -524,10 +524,31 @@ async function dispatchPrediction(env: Env, job: JobRecord, fetchImpl: typeof fe
 const DISABLED_RETRY_LIMIT = 5;
 const DISABLED_RETRY_DELAY_SECONDS = 90;
 
-export async function processRaceMessage(env: Env, raceKey: string, fetchImpl: typeof fetch = fetch): Promise<"ack" | "retry"> {
+function queueBody(job: JobRecord): { race_key: string; generation?: number } {
+  return job.generation ? { race_key: job.race_key, generation: job.generation } : { race_key: job.race_key };
+}
+
+export async function processRaceMessage(
+  env: Env,
+  raceKey: string,
+  fetchImpl: typeof fetch = fetch,
+  messageGeneration?: number,
+): Promise<"ack" | "retry"> {
   const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
   if (!job) return "ack";
-  if (job.status === "completed" || job.status === "failed") return "ack";
+  if (typeof messageGeneration === "number") {
+    const jobGeneration = job.generation ?? 0;
+    // 手動実行のリセットがまだ読めないときは、完了済みと決めつけずにやり直す。
+    if (jobGeneration < messageGeneration) return "retry";
+    if (jobGeneration > messageGeneration) return "ack";
+  } else if (job.status === "completed" || job.status === "failed") {
+    // cron と ingest の重複配信。完了済み・失敗済みは飛ばす。
+    return "ack";
+  }
+  if (job.status === "completed" || job.status === "failed") {
+    // 同じ世代の手動実行が、すでに終わったあとに重複して届いたとき。
+    return "ack";
+  }
 
   const enabled = await readGrokEnabled(env.PIPELINE_KV);
   if (!enabled) {
@@ -537,7 +558,7 @@ export async function processRaceMessage(env: Env, raceKey: string, fetchImpl: t
       job.disabled_retries = retries + 1;
       job.last_error = "grok_disabled_waiting";
       await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
-      await env.RACE_QUEUE.send({ race_key: raceKey }, { delaySeconds: DISABLED_RETRY_DELAY_SECONDS });
+      await env.RACE_QUEUE.send(queueBody(job), { delaySeconds: DISABLED_RETRY_DELAY_SECONDS });
       return "ack";
     }
     job.last_error = "grok_disabled";
@@ -553,7 +574,7 @@ export async function processRaceMessage(env: Env, raceKey: string, fetchImpl: t
     const elapsed = Date.now() - new Date(job.dispatched_at).getTime();
     if (elapsed < timeoutSeconds(env) * 1000) {
       const remain = Math.max(1, Math.ceil((timeoutSeconds(env) * 1000 - elapsed) / 1000));
-      await env.RACE_QUEUE.send({ race_key: raceKey }, { delaySeconds: Math.min(remain, 86400) });
+      await env.RACE_QUEUE.send(queueBody(job), { delaySeconds: Math.min(remain, 86400) });
       return "ack";
     }
   }
@@ -581,7 +602,7 @@ export async function processRaceMessage(env: Env, raceKey: string, fetchImpl: t
     }
     return "retry";
   }
-  await env.RACE_QUEUE.send({ race_key: raceKey }, { delaySeconds: Math.min(timeoutSeconds(env), 86400) });
+  await env.RACE_QUEUE.send(queueBody(job), { delaySeconds: Math.min(timeoutSeconds(env), 86400) });
   return "ack";
 }
 

@@ -14,7 +14,7 @@ import {
 } from "./pipeline.ts";
 import { dataMissingPayload, postNotify } from "./notify.ts";
 import { isMeetingDate } from "./schedules/index.ts";
-import { readGrokEnabled, readGrokEnabledStable, readJson, writeGrokEnabled, type DayRecord, type JobRecord } from "./store.ts";
+import { readGrokEnabled, readGrokEnabledStable, readJson, writeGrokEnabled, writeJson, type DayRecord, type JobRecord } from "./store.ts";
 import { dayKey, ingestKey, jobKey } from "./kvKeys.ts";
 import { isYmd, jstDateKey, jstHourMinute } from "./time.ts";
 
@@ -42,7 +42,7 @@ async function handleKick(req: Request, env: Env): Promise<Response> {
   return kickDataFetch(env, date, "kick");
 }
 
-async function handleRun(req: Request, env: Env): Promise<Response> {
+export async function handleRun(req: Request, env: Env): Promise<Response> {
   let date = jstDateKey(new Date(), 1);
   let raceKey: string | undefined;
   if (req.method === "POST") {
@@ -65,16 +65,20 @@ async function handleRun(req: Request, env: Env): Promise<Response> {
     if (!(await readGrokEnabledStable(env.PIPELINE_KV))) {
       return json({ ok: false, skipped: true, reason: "grok_disabled" });
     }
-    await resetDisabledJob(env, raceKey);
-    await env.RACE_QUEUE.send({ race_key: raceKey });
+    const generation = await resetJobForManualRun(env, raceKey, date);
+    await env.RACE_QUEUE.send({ race_key: raceKey, generation });
     return json({ ok: true, date, race_keys: [raceKey], enqueued: 1 });
   }
   if (day) {
     if (!(await readGrokEnabledStable(env.PIPELINE_KV))) {
       return json({ ok: false, skipped: true, reason: "grok_disabled", date });
     }
-    for (const key of day.race_keys) await resetDisabledJob(env, key);
-    await env.RACE_QUEUE.sendBatch(day.race_keys.map((race_key) => ({ body: { race_key } })));
+    const bodies = [];
+    for (const key of day.race_keys) {
+      const generation = await resetJobForManualRun(env, key, date);
+      bodies.push({ body: { race_key: key, generation } });
+    }
+    await env.RACE_QUEUE.sendBatch(bodies);
     return json({ ok: true, date, race_keys: day.race_keys, enqueued: day.race_keys.length, mode: "requeue" });
   }
   return kickDataFetch(env, date, "run");
@@ -143,13 +147,23 @@ async function handleFetch(req: Request, env: Env): Promise<Response> {
   return new Response("Not found\n", { status: 404 });
 }
 
-async function resetDisabledJob(env: Env, raceKey: string): Promise<void> {
-  const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
-  if (!job) return;
-  if (job.last_error !== "grok_disabled" && job.last_error !== "grok_disabled_waiting") return;
-  job.last_error = null;
-  job.disabled_retries = 0;
-  await env.PIPELINE_KV.put(jobKey(raceKey), JSON.stringify(job));
+/** 手動実行の対象レースを初期状態に戻し、世代を1つ進める。 */
+async function resetJobForManualRun(env: Env, raceKey: string, date: string): Promise<number> {
+  const existing = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
+  const generation = (existing?.generation ?? 0) + 1;
+  const job: JobRecord = {
+    race_key: raceKey,
+    date: existing?.date ?? date,
+    status: "queued",
+    attempts: 0,
+    dispatched_at: null,
+    completed_at: null,
+    last_error: null,
+    disabled_retries: 0,
+    generation,
+  };
+  await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
+  return generation;
 }
 
 async function watchMissingData(env: Env, now: Date): Promise<void> {
@@ -196,7 +210,7 @@ export default {
         continue;
       }
       try {
-        const result = await processRaceMessage(env, raceKey);
+        const result = await processRaceMessage(env, raceKey, fetch, message.body.generation);
         if (result === "retry") message.retry();
         else message.ack();
       } catch (error) {

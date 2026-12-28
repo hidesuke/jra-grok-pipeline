@@ -130,9 +130,10 @@ describe("有馬記念の通し", () => {
       globalThis.fetch = originalFetch;
     }
     expect(prediction.status).toBe(200);
-    const saved = (await prediction.json()) as { ok: boolean; notion_written: boolean };
+    const saved = (await prediction.json()) as { ok: boolean; notion_written: boolean; notion_mode: string };
     expect(saved.ok).toBe(true);
     expect(saved.notion_written).toBe(true);
+    expect(saved.notion_mode).toBe("created");
     const factCreate = notionCalls.find((call) => call.url.endsWith("/pages") && (call.body.parent as { database_id?: string })?.database_id === "fact-db");
     const predictionCreate = notionCalls.find(
       (call) => call.url.endsWith("/pages") && (call.body.parent as { database_id?: string })?.database_id === "prediction-db",

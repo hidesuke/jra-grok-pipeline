@@ -64,6 +64,7 @@ export interface PredictionRecord {
   model: string;
   received_at: string;
   notion_written: boolean;
+  notion_mode?: "updated" | "created" | null;
   race_name?: string;
   confidence?: string;
   upset?: string;

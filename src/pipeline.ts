@@ -3,7 +3,7 @@ import { parseCareerStats, parseCourseStats } from "./courseStats.ts";
 import type { Env } from "./env.ts";
 import { loadBabaSummary } from "./babaRoute.ts";
 import { careerStatsKey, courseCacheKey, courseStatsKey, dayKey, entriesKey, ingestKey, jobKey, notionPagesKey, predictionKey, cardKey } from "./kvKeys.ts";
-import { NotionApiWriter, notionConfigured, predictionPageUrl } from "./notion.ts";
+import { NotionApiWriter, notionConfigured, predictionPageUrl, type NotionPageIds, type NotionWriteMode } from "./notion.ts";
 import { predictionMarkdownProblem } from "./notionMarkdown.ts";
 import { postGrokWebhook, postNotify, raceFailedPayload } from "./notify.ts";
 import { buildFactMarkdown, buildRaceCard, type JockeyTrainerStatsDoc } from "./raceCard.ts";
@@ -370,6 +370,7 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
     model: body.model.trim(),
     received_at: new Date().toISOString(),
     notion_written: false,
+    notion_mode: null,
     race_name: raceName,
     confidence,
     upset,
@@ -377,30 +378,27 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
   };
 
   let skippedReason: string | null = enabled ? null : "grok_disabled";
+  let notionMode: NotionWriteMode | null = null;
   if (enabled) {
     if (!notionConfigured(env)) {
       return json({ error: "notion_not_configured" }, 503);
     }
-    const already = await readJson<{ prediction_page_id?: string; fact_page_id?: string }>(
-      env.PIPELINE_KV,
-      notionPagesKey(raceKey),
-    );
-    if (already?.prediction_page_id && already.fact_page_id) {
-      record.notion_written = true;
-    } else {
-      const card = await readJson<{ markdown?: string; fact_markdown?: string }>(env.PIPELINE_KV, cardKey(raceKey));
-      const day = await readJson<DayRecord>(env.PIPELINE_KV, dayKey(parsedKey.date));
-      const venue = venueNameOf(parsedKey.venueCode);
-      const factMarkdown = [
-        card?.fact_markdown ?? card?.markdown ?? "",
-        "",
-        "## Grok Bot のファクト",
-        "",
-        typeof body.facts === "string" ? body.facts : JSON.stringify(body.facts, null, 2),
-      ].join("\n");
-      try {
-        const writer = new NotionApiWriter(env);
-        const factPageId = await writer.writeFacts({
+    const already = await readJson<NotionPageIds>(env.PIPELINE_KV, notionPagesKey(raceKey));
+    const card = await readJson<{ markdown?: string; fact_markdown?: string }>(env.PIPELINE_KV, cardKey(raceKey));
+    const day = await readJson<DayRecord>(env.PIPELINE_KV, dayKey(parsedKey.date));
+    const venue = venueNameOf(parsedKey.venueCode);
+    const factMarkdown = [
+      card?.fact_markdown ?? card?.markdown ?? "",
+      "",
+      "## Grok Bot のファクト",
+      "",
+      typeof body.facts === "string" ? body.facts : JSON.stringify(body.facts, null, 2),
+    ].join("\n");
+    try {
+      const writer = new NotionApiWriter(env);
+      const saved = await writer.saveRacePages(
+        already,
+        {
           raceKey,
           date: parsedKey.date,
           venue,
@@ -410,8 +408,8 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
           promptVersion: record.prompt_version,
           model: record.model,
           fetchedAt: day?.ingested_at || record.received_at,
-        });
-        const predictionPageId = await writer.writePrediction({
+        },
+        {
           raceKey,
           raceName,
           date: parsedKey.date,
@@ -422,19 +420,19 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
           upset,
           indexDistribution,
           pageUrl: predictionPageUrl(env, raceKey, parsedKey.date),
-          factPageId,
-        });
-        await writer.linkFactToPrediction(factPageId, predictionPageId);
-        await writeJson(env.PIPELINE_KV, notionPagesKey(raceKey), {
-          prediction_page_id: predictionPageId,
-          fact_page_id: factPageId,
-        });
-        record.notion_written = true;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(JSON.stringify({ event: "notion_write_failed", race_key: raceKey }));
-        return json({ error: "notion_write_failed", message }, 502);
-      }
+        },
+      );
+      await writeJson(env.PIPELINE_KV, notionPagesKey(raceKey), {
+        prediction_page_id: saved.predictionPageId,
+        fact_page_id: saved.factPageId,
+      });
+      record.notion_written = true;
+      notionMode = saved.mode;
+      record.notion_mode = saved.mode;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(JSON.stringify({ event: "notion_write_failed", race_key: raceKey }));
+      return json({ error: "notion_write_failed", message }, 502);
     }
   }
 
@@ -451,6 +449,7 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
     race_key: raceKey,
     stored: true,
     notion_written: record.notion_written,
+    notion_mode: notionMode,
     grok_enabled: enabled,
     skipped_notion_reason: skippedReason,
   });

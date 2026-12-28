@@ -3,6 +3,8 @@
 API の正本は [openapi.yaml](openapi.yaml)（OpenAPI 3.1.0）です。
 パス、メソッド、認証、リクエストとレスポンス、エラー、Webhook、振る舞いの決まりは、そちらを見てください。
 
+JavaScript が使えない環境では [api.html](api.html) を開いてください。
+
 ベース URL は `<WORKER_HOST>`。実ホスト名はリポジトリに書きません。
 
 ## 運用の流れ

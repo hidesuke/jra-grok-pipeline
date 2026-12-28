@@ -16,6 +16,8 @@ Grok Bot 版の一次予想を受け持つ Cloudflare Worker です。古い Wor
 
 API の正本は [docs/openapi.yaml](docs/openapi.yaml)、運用の流れは [docs/api.md](docs/api.md)、secret の名前は [docs/secrets.md](docs/secrets.md) にあります。
 
+JavaScript が使えない環境では [docs/api.html](docs/api.html) を開いてください。
+
 ## 開発
 
 ```bash
@@ -23,6 +25,7 @@ npm install
 npm test
 npm run typecheck
 npm run lint:openapi
+npm run build:api-html
 ```
 
 デプロイはこの段階では行いません。

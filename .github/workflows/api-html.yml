@@ -1,0 +1,61 @@
+name: API HTML
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/openapi.yaml
+      - scripts/build-api-html.mjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/api-html.yml
+  pull_request:
+    paths:
+      - docs/openapi.yaml
+      - docs/api.html
+      - scripts/build-api-html.mjs
+      - test/apiHtml.test.ts
+      - package.json
+      - package-lock.json
+      - .github/workflows/api-html.yml
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm test -- test/apiHtml.test.ts
+
+  generate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build:api-html
+      - name: 差分があれば docs/api.html をコミットする
+        run: |
+          if git diff --quiet -- docs/api.html; then
+            echo "差分なし"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/api.html
+          git commit -m "docs/api.html を OpenAPI から再生成する"
+          git push

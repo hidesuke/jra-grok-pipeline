@@ -149,10 +149,11 @@ function headingLevel(line: string): { level: 1 | 2 | 3 | 4 | 5 | 6; text: strin
   return { level: match[1].length as 1 | 2 | 3 | 4 | 5 | 6, text: match[2].trim() };
 }
 
-function headingType(level: 1 | 2 | 3 | 4 | 5 | 6): "heading_1" | "heading_2" | "heading_3" {
+function headingType(level: 1 | 2 | 3 | 4 | 5 | 6): "heading_1" | "heading_2" | "heading_3" | "heading_4" {
   if (level === 1) return "heading_1";
   if (level === 2) return "heading_2";
-  return "heading_3";
+  if (level === 3) return "heading_3";
+  return "heading_4";
 }
 
 function fenceOpen(line: string): { marker: string; language: string } | null {
@@ -219,7 +220,7 @@ function isTableSeparator(cells: string[]): boolean {
 /**
  * Markdown を Notion のブロックへ変換する。
  * 見出し、区切り線、箇条書き、番号付き、表、コード、段落を扱う。
- * h4 以上は Notion に無いので heading_3 にする。
+ * #### は heading_4。##### 以上は heading_4 に丸める。
  */
 export function markdownToBlocks(markdown: string): NotionBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");

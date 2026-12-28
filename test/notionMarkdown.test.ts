@@ -62,15 +62,15 @@ describe("Markdown から Notion ブロック", () => {
     expect(blocks[0]).toMatchObject({ type: "code", code: { language: "plain text" } });
   });
 
-  it("h4 と h5 は heading_3 にし、太字は残す", () => {
+  it("h4 は heading_4、h5 は heading_4 に丸め、太字は残す", () => {
     const blocks = markdownToBlocks("#### 1位 2 テストホースA（先行）90点\n##### **注目** の短評");
     expect(blocks[0]).toMatchObject({
-      type: "heading_3",
-      heading_3: { rich_text: [{ text: { content: "1位 2 テストホースA（先行）90点" } }] },
+      type: "heading_4",
+      heading_4: { rich_text: [{ text: { content: "1位 2 テストホースA（先行）90点" } }] },
     });
     expect(blocks[1]).toMatchObject({
-      type: "heading_3",
-      heading_3: { rich_text: [{ text: { content: "注目" }, annotations: { bold: true } }, { text: { content: " の短評" } }] },
+      type: "heading_4",
+      heading_4: { rich_text: [{ text: { content: "注目" }, annotations: { bold: true } }, { text: { content: " の短評" } }] },
     });
     expect(JSON.stringify(blocks)).not.toContain("####");
     expect(JSON.stringify(blocks)).not.toContain("#####");

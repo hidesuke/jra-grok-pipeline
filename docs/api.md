@@ -93,6 +93,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 - `course_stats` は `get_stats` で馬ごとに数えた成績。`same_course`、`related_course`、`same_venue` はそれぞれ省略できる。入っているものは長さ 6 の整数配列。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。欠けた項目は馬柱とファクトで `-`。3 つとも無い馬だけ「コース成績なし」。
 - `jockey_trainer_stats` は開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。省略時は KV の `stats:jockey_trainer:v1` を使う。
 - `external_runs` は任意。キーは `race_key`、値は馬ごとの配列。BASHIRA に無い海外の戦績や血統を、データ取得側が Web で調べて入れる。どの項目も省略できる。型が合わない要素は捨て、取り込みは落とさない。`runs` は最大 10 件で、新しい順に並べ直す。省略したレースは空として保存する。
+- `force` は省略できる。`true` のときだけ、既存ジョブの状態を問わず全レースを `queued` に戻して積み直す。手動のやり直し用。省略時と `false` は同じ。
 
 足りない列があっても取り込みは落ちない。馬柱では `-` か「なし」になる。
 
@@ -125,11 +126,20 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
   "date": "2026-12-27",
   "race_keys": ["20261227-06-11"],
   "enqueued": 1,
+  "skipped_existing": [],
   "grok_enabled": true
 }
 ```
 
-`grok_enabled` が false のときは保存だけして、キューには積まない。`enqueued` は 0。ジョブの `last_error` は `grok_disabled`。
+同じ日付の取り込みが再度届いても、予想中・完了済み・失敗済みのレースはやり直さない。
+
+- ジョブが無いレースは、これまでどおり `queued` で作り、キューへ積む。
+- 既存ジョブの `status` が `queued` なら、ジョブの中身は維持する。`last_error` が `grok_disabled` なら消してよい。キューには積む。重複配信はキュー処理側で吸収する。完了済みと失敗済みは飛ばし、予想中はタイムアウトまで待つ。
+- 既存ジョブの `status` が `dispatched` / `completed` / `failed` なら、ジョブは上書きせず、キューにも積まない。その `race_key` は `skipped_existing` に入る。出馬表、コース成績、海外成績などの KV 更新は行う。
+- `force` が `true` のときだけ、全レースを `queued`・`attempts` 0 に戻して積み直す。このとき `skipped_existing` は空。
+- `enqueued` は実際にキューへ積んだ数。積まなかった既存レースは含めない。
+
+`grok_enabled` が false のときは保存だけして、キューには積まない。`enqueued` は 0。積む対象だったジョブの `last_error` は `grok_disabled`。既存の予想中・完了済み・失敗済みジョブはそのまま残す。
 
 キューの処理中に `grok_enabled` が false と読めても、メッセージは捨てない。90 秒遅らせて積み直し、最大 5 回。そのあいだ `last_error` は `grok_disabled_waiting`。上限を超えたら `grok_disabled` を残して ack する。
 
@@ -263,7 +273,7 @@ Worker は見出しを Notion の heading ブロックにする。`#` は headin
 
 `grok_enabled` が false のときは Notion に書かない。`skipped_notion_reason` は `grok_disabled`。このとき `notion_written` は false、`notion_mode` は null。Notion の secret が無いときは 503。書き込みに失敗したときは 502 で、ジョブは完了にしない。
 
-同じ `race_key` の予想ページ ID とファクトページ ID が KV にあるときは、そのページを更新する。プロパティを上書きし、本文は既存の子ブロックをページングして全部削除（アーカイブ）してから、新しい本文を足す。リレーションは張り直して維持する。`notion_mode` は `"updated"`。
+同じ `race_key` の予想ページ ID とファクトページ ID が KV にあるときは、そのページを更新する。プロパティを上書きする。予想ページの本文は、既存の子ブロックをページングして全部削除（アーカイブ）してから、新しい本文を足す。ファクトページは、子ブロックの種類と見出しテキストを読み、最初の「朝の単勝オッズ」見出し（heading_1 / heading_2 / heading_3、前後の空白は無視）より前だけを削除する。新しい本文は残した見出しより前へ入れる。見出しが無いときは、これまでどおり全部消して書き直す。リレーションは張り直して維持する。`notion_mode` は `"updated"`。
 
 KV のページ ID があっても、Notion 上でアーカイブ済み、または削除済み（404）なら、そのページは新規作成に切り替え、KV の ID を書き換える。両方とも新しく作ったとき、または片方でも作り直したときは `notion_mode` は `"created"`。
 

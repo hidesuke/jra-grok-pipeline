@@ -223,12 +223,19 @@ Worker は見出しを Notion の heading ブロックにする。あとから�
   "race_key": "20261227-06-11",
   "stored": true,
   "notion_written": true,
+  "notion_mode": "created",
   "grok_enabled": true,
   "skipped_notion_reason": null
 }
 ```
 
-`grok_enabled` が false のときは Notion に書かない。`skipped_notion_reason` は `grok_disabled`。Notion の secret が無いときは 503。書き込みに失敗したときは 502 で、ジョブは完了にしない。
+`grok_enabled` が false のときは Notion に書かない。`skipped_notion_reason` は `grok_disabled`。このとき `notion_written` は false、`notion_mode` は null。Notion の secret が無いときは 503。書き込みに失敗したときは 502 で、ジョブは完了にしない。
+
+同じ `race_key` の予想ページ ID とファクトページ ID が KV にあるときは、そのページを更新する。プロパティを上書きし、本文は既存の子ブロックをページングして全部削除（アーカイブ）してから、新しい本文を足す。リレーションは張り直して維持する。`notion_mode` は `"updated"`。
+
+KV のページ ID があっても、Notion 上でアーカイブ済み、または削除済み（404）なら、そのページは新規作成に切り替え、KV の ID を書き換える。両方とも新しく作ったとき、または片方でも作り直したときは `notion_mode` は `"created"`。
+
+`notion_written` は、実際に Notion へ書けたときだけ true。既存 ID があるだけでは true にしない。子ブロックの取得と削除、ほかの Notion 呼び出しは、429 のとき `Retry-After` を見てやり直す。
 
 ## GET /jobs と POST /jobs
 

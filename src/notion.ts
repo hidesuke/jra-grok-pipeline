@@ -9,6 +9,21 @@ import { markdownToBlocks, type NotionBlock } from "./notionMarkdown.ts";
 const NOTION_API = "https://api.notion.com/v1";
 const NOTION_VERSION = "2022-06-28";
 const CHILDREN_LIMIT = 100;
+const RATE_LIMIT_ATTEMPTS = 5;
+const RATE_LIMIT_MAX_WAIT_MS = 15_000;
+
+export type NotionWriteMode = "updated" | "created";
+
+export interface NotionPageIds {
+  prediction_page_id?: string;
+  fact_page_id?: string;
+}
+
+export interface SavedNotionPages {
+  predictionPageId: string;
+  factPageId: string;
+  mode: NotionWriteMode;
+}
 
 export interface PredictionWriteInput {
   raceKey: string;
@@ -40,6 +55,21 @@ export interface NotionWriter {
   writeFacts(input: FactWriteInput): Promise<string>;
   writePrediction(input: PredictionWriteInput): Promise<string>;
   linkFactToPrediction(factPageId: string, predictionPageId: string): Promise<void>;
+  saveRacePages(
+    existing: NotionPageIds | null,
+    factInput: FactWriteInput,
+    predictionInput: Omit<PredictionWriteInput, "factPageId">,
+  ): Promise<SavedNotionPages>;
+}
+
+export class NotionHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(`notion_failed:${message}`);
+    this.name = "NotionHttpError";
+    this.status = status;
+  }
 }
 
 export function notionConfigured(env: Env): boolean {
@@ -69,6 +99,51 @@ function dateProp(start: string) {
   return { date: { start } };
 }
 
+function factProperties(input: FactWriteInput): Record<string, unknown> {
+  return {
+    タイトル: titleProp(`${input.date} ${input.venue}${input.raceNo}R`),
+    race_key: textProp(input.raceKey),
+    開催日: dateProp(input.date),
+    競馬場: selectProp(input.venue),
+    レース番号: selectProp(String(input.raceNo)),
+    取得日時: dateProp(input.fetchedAt),
+    取得元: textProp(input.source),
+    プロンプトの版: textProp(input.promptVersion),
+    モデル: textProp(input.model),
+  };
+}
+
+function predictionProperties(input: PredictionWriteInput): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    名前: titleProp(input.raceName),
+    日付: dateProp(input.date),
+    競馬場: selectProp(input.venue),
+    レース: selectProp(String(input.raceNo)),
+    指数分布: textProp(input.indexDistribution),
+    自信度: textProp(input.confidence),
+    波乱度: textProp(input.upset),
+    ファクト: { relation: [{ id: input.factPageId }] },
+  };
+  if (input.pageUrl) properties.URL = { url: input.pageUrl };
+  return properties;
+}
+
+function wait(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelayMs(response: Response, attempt: number): number {
+  const header = response.headers.get("Retry-After");
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, RATE_LIMIT_MAX_WAIT_MS);
+    }
+  }
+  return Math.min(400 * 2 ** attempt, RATE_LIMIT_MAX_WAIT_MS);
+}
+
 async function notionFetch(
   env: Env,
   path: string,
@@ -76,20 +151,27 @@ async function notionFetch(
   fetchImpl: typeof fetch,
 ): Promise<Record<string, unknown>> {
   const token = env.NOTION_TOKEN?.trim() ?? "";
-  const response = await fetchImpl(`${NOTION_API}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Notion-Version": NOTION_VERSION,
-      "Content-Type": "application/json",
-    },
-  });
-  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    const message = typeof body.message === "string" ? body.message : `HTTP ${response.status}`;
-    throw new Error(`notion_failed:${message}`);
+  for (let attempt = 0; attempt < RATE_LIMIT_ATTEMPTS; attempt++) {
+    const response = await fetchImpl(`${NOTION_API}${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Notion-Version": NOTION_VERSION,
+        "Content-Type": "application/json",
+      },
+    });
+    if (response.status === 429 && attempt < RATE_LIMIT_ATTEMPTS - 1) {
+      await wait(retryDelayMs(response, attempt));
+      continue;
+    }
+    const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      const message = typeof body.message === "string" ? body.message : `HTTP ${response.status}`;
+      throw new NotionHttpError(response.status, message);
+    }
+    return body;
   }
-  return body;
+  throw new NotionHttpError(429, "rate_limited");
 }
 
 async function appendChildren(env: Env, pageId: string, blocks: NotionBlock[], fetchImpl: typeof fetch): Promise<void> {
@@ -101,6 +183,39 @@ async function appendChildren(env: Env, pageId: string, blocks: NotionBlock[], f
       fetchImpl,
     );
   }
+}
+
+/** 子ブロックをページングして全部集める。削除は集めたあとに行う。 */
+async function listChildIds(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const params = new URLSearchParams({ page_size: String(CHILDREN_LIMIT) });
+    if (cursor) params.set("start_cursor", cursor);
+    const body = await notionFetch(env, `/blocks/${pageId}/children?${params.toString()}`, { method: "GET" }, fetchImpl);
+    const results = Array.isArray(body.results) ? body.results : [];
+    for (const item of results) {
+      const id = (item as { id?: unknown }).id;
+      if (typeof id === "string" && id) ids.push(id);
+    }
+    const hasMore = body.has_more === true;
+    const next = typeof body.next_cursor === "string" ? body.next_cursor : "";
+    cursor = hasMore && next ? next : undefined;
+  } while (cursor);
+  return ids;
+}
+
+async function clearBlockChildren(env: Env, pageId: string, fetchImpl: typeof fetch): Promise<void> {
+  const ids = await listChildIds(env, pageId, fetchImpl);
+  for (const id of ids) {
+    await notionFetch(env, `/blocks/${id}`, { method: "DELETE" }, fetchImpl);
+  }
+}
+
+async function replacePageBody(env: Env, pageId: string, markdown: string, fetchImpl: typeof fetch): Promise<void> {
+  await clearBlockChildren(env, pageId, fetchImpl);
+  const blocks = markdownToBlocks(markdown);
+  if (blocks.length > 0) await appendChildren(env, pageId, blocks, fetchImpl);
 }
 
 async function findFactPageId(env: Env, raceKey: string, fetchImpl: typeof fetch): Promise<string | null> {
@@ -128,9 +243,27 @@ export class NotionApiWriter implements NotionWriter {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
+  /** ページが生きていれば true。404 と archived / in_trash は false。 */
+  async isPageActive(pageId: string): Promise<boolean> {
+    try {
+      const page = await notionFetch(this.env, `/pages/${pageId}`, { method: "GET" }, this.fetchImpl);
+      return page.archived !== true && page.in_trash !== true;
+    } catch (error) {
+      if (error instanceof NotionHttpError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
   async writeFacts(input: FactWriteInput): Promise<string> {
     const existing = await findFactPageId(this.env, input.raceKey, this.fetchImpl);
-    if (existing) return existing;
+    if (existing && (await this.isPageActive(existing))) {
+      await this.updateFacts(existing, input);
+      return existing;
+    }
+    return this.createFacts(input);
+  }
+
+  async createFacts(input: FactWriteInput): Promise<string> {
     const blocks = markdownToBlocks(input.markdown);
     const created = await notionFetch(
       this.env,
@@ -139,17 +272,7 @@ export class NotionApiWriter implements NotionWriter {
         method: "POST",
         body: JSON.stringify({
           parent: { database_id: this.env.NOTION_FACT_DB_ID?.trim() },
-          properties: {
-            タイトル: titleProp(`${input.date} ${input.venue}${input.raceNo}R`),
-            race_key: textProp(input.raceKey),
-            開催日: dateProp(input.date),
-            競馬場: selectProp(input.venue),
-            レース番号: selectProp(String(input.raceNo)),
-            取得日時: dateProp(input.fetchedAt),
-            取得元: textProp(input.source),
-            プロンプトの版: textProp(input.promptVersion),
-            モデル: textProp(input.model),
-          },
+          properties: factProperties(input),
           children: blocks.slice(0, CHILDREN_LIMIT),
         }),
       },
@@ -161,19 +284,18 @@ export class NotionApiWriter implements NotionWriter {
     return id;
   }
 
+  async updateFacts(pageId: string, input: FactWriteInput): Promise<void> {
+    await notionFetch(
+      this.env,
+      `/pages/${pageId}`,
+      { method: "PATCH", body: JSON.stringify({ properties: factProperties(input) }) },
+      this.fetchImpl,
+    );
+    await replacePageBody(this.env, pageId, input.markdown, this.fetchImpl);
+  }
+
   async writePrediction(input: PredictionWriteInput): Promise<string> {
     const blocks = markdownToBlocks(input.markdown);
-    const properties: Record<string, unknown> = {
-      名前: titleProp(input.raceName),
-      日付: dateProp(input.date),
-      競馬場: selectProp(input.venue),
-      レース: selectProp(String(input.raceNo)),
-      指数分布: textProp(input.indexDistribution),
-      自信度: textProp(input.confidence),
-      波乱度: textProp(input.upset),
-      ファクト: { relation: [{ id: input.factPageId }] },
-    };
-    if (input.pageUrl) properties.URL = { url: input.pageUrl };
     const created = await notionFetch(
       this.env,
       "/pages",
@@ -181,7 +303,7 @@ export class NotionApiWriter implements NotionWriter {
         method: "POST",
         body: JSON.stringify({
           parent: { database_id: this.env.NOTION_PREDICTION_DB_ID?.trim() },
-          properties,
+          properties: predictionProperties(input),
           children: blocks.slice(0, CHILDREN_LIMIT),
         }),
       },
@@ -191,6 +313,16 @@ export class NotionApiWriter implements NotionWriter {
     if (!id) throw new Error("notion_failed:prediction_page_id_missing");
     if (blocks.length > CHILDREN_LIMIT) await appendChildren(this.env, id, blocks.slice(CHILDREN_LIMIT), this.fetchImpl);
     return id;
+  }
+
+  async updatePrediction(pageId: string, input: PredictionWriteInput): Promise<void> {
+    await notionFetch(
+      this.env,
+      `/pages/${pageId}`,
+      { method: "PATCH", body: JSON.stringify({ properties: predictionProperties(input) }) },
+      this.fetchImpl,
+    );
+    await replacePageBody(this.env, pageId, input.markdown, this.fetchImpl);
   }
 
   async linkFactToPrediction(factPageId: string, predictionPageId: string): Promise<void> {
@@ -205,5 +337,49 @@ export class NotionApiWriter implements NotionWriter {
       },
       this.fetchImpl,
     );
+  }
+
+  /**
+   * KV のページ ID があれば更新する。
+   * アーカイブ済み・削除済みなら、そのページは新規作成に切り替える。
+   */
+  async saveRacePages(
+    existing: NotionPageIds | null,
+    factInput: FactWriteInput,
+    predictionInput: Omit<PredictionWriteInput, "factPageId">,
+  ): Promise<SavedNotionPages> {
+    const existingFactId = existing?.fact_page_id?.trim() ?? "";
+    const existingPredictionId = existing?.prediction_page_id?.trim() ?? "";
+    const factActive = existingFactId ? await this.isPageActive(existingFactId) : false;
+    const predictionActive = existingPredictionId ? await this.isPageActive(existingPredictionId) : false;
+
+    let factPageId: string;
+    let factUpdated = false;
+    if (factActive) {
+      await this.updateFacts(existingFactId, factInput);
+      factPageId = existingFactId;
+      factUpdated = true;
+    } else {
+      factPageId = await this.writeFacts(factInput);
+      factUpdated = false;
+    }
+
+    const fullPrediction: PredictionWriteInput = { ...predictionInput, factPageId };
+    let predictionPageId: string;
+    let predictionUpdated = false;
+    if (predictionActive) {
+      await this.updatePrediction(existingPredictionId, fullPrediction);
+      predictionPageId = existingPredictionId;
+      predictionUpdated = true;
+    } else {
+      predictionPageId = await this.writePrediction(fullPrediction);
+    }
+
+    await this.linkFactToPrediction(factPageId, predictionPageId);
+    return {
+      predictionPageId,
+      factPageId,
+      mode: factUpdated && predictionUpdated ? "updated" : "created",
+    };
   }
 }

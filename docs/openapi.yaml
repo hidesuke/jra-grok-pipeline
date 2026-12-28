@@ -552,7 +552,7 @@ paths:
       operationId: postPredictions
       summary: 一次予想を保存する
       description: |
-        Grok Bot が返す値。Worker は KV に保存し、`grok_enabled` が true なら Notion に書く。
+        Grok Bot が返す値。Worker は本文の「指数ランキングと短評」へ複勝率を併記してから KV に保存し、`grok_enabled` が true なら Notion に書く。
 
         - `race_name`: レース名。一次予想ページのタイトル。
         - `markdown`: 一次予想の本文。見出しは次の順で、`##` で書く。
@@ -575,6 +575,14 @@ paths:
         - `model`: 使ったモデル名。
 
         見出しがこの順でない、自信度や波乱度が違う、ときは 400。
+
+        保存の前に、Worker が「指数ランキングと短評」の各馬見出しへ複勝率を併記する。
+        対象は、その節で指数（`N点`）が読めた馬。出走情報の `race_abnormality` で取消・除外が分かるときは、その馬を除く。分からなければ見出しの馬を使う。
+        勝率は `p_i = exp(β×指数_i) / Σ exp(β×指数_j)`。β は KV の `place_rate_beta`。無いとき、または数値でない・0 以下のときは `0.1321`。
+        8 頭以上は 3 着内確率（ハービル式）、5〜7 頭は 2 着内確率。表示名はどちらも「複勝率」。4 頭以下は併記しない。
+        見出しの `N点` の直後へ `・複勝率 33%` のように整数％（四捨五入）を入れ、指数サマリーの引用行の直後へ `> 複勝率は指数から計算した参考値です（Dify版で較正）。` を足す。
+        見出しが読めない、頭数が合わないときは本文をそのまま保存する。すでに「複勝率」がある見出しは変えない。
+        この値は買い目の判定には使わない。
         400 の `error` は `invalid_json`、`invalid_body`、`invalid_race_key`、`missing_race_name`、
         `missing_markdown`、`invalid_markdown`、`invalid_confidence`、`invalid_upset`、
         `missing_index_distribution`、`invalid_bets`、`missing_prompt_or_model`、`missing_facts`。
@@ -1850,6 +1858,7 @@ components:
           type: string
         markdown:
           type: string
+          description: 一次予想の本文。保存時に Worker が「指数ランキングと短評」へ複勝率（参考値）を併記する。
         confidence:
           type: string
           enum: [A, B, C]

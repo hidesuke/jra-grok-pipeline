@@ -19,7 +19,7 @@ JavaScript が使えない環境では [api.html](api.html) を開いてくだ�
    2. `GET /race-card?race_key=` を取る。
    3. `GET /prompt?name=primary` を取る。
    4. 本文の Markdown、自信度、波乱度、指数分布、レース名、買い目の馬番、ファクト、プロンプトの版、モデルを作り、`POST /predictions` する。
-5. Worker は予想を KV に保存し、`grok_enabled` が true なら Notion の一次予想ページとファクトページに書く。
+5. Worker は本文の「指数ランキングと短評」へ複勝率（参考値）を併記してから予想を KV に保存し、`grok_enabled` が true なら Notion の一次予想ページとファクトページに書く。見出しが読めないときは本文をそのまま保存する。複勝率は買い目の判定には使わない。β は KV の `place_rate_beta`。無いときは 0.1321。
 
 `jockey_trainer_stats` を `POST /ingest` で送ったときは、開催日ごとのキーへ保存する。省略したときの馬柱は、開催日の保存が無ければ KV の `stats:jockey_trainer:v1` を使う。`stats:jockey_trainer:v1` は、外部の運用作業が毎週金曜に Cloudflare API で直接書く。Worker に書き込み用 API はない。
 

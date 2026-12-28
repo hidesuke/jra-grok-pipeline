@@ -1,5 +1,7 @@
 export const GROK_ENABLED_KEY = "grok_enabled";
 export const JOCKEY_TRAINER_STATS_KEY = "stats:jockey_trainer:v1";
+/** 複勝率計算の β。無いとき、または不正なときは既定値 0.1321 を使う。 */
+export const PLACE_RATE_BETA_KEY = "place_rate_beta";
 
 export function ingestKey(date: string): string {
   return `ingest:${date}`;

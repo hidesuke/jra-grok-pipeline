@@ -35,7 +35,7 @@
 
 | 名前 | 用途 |
 | --- | --- |
-| `PIPELINE_KV` | 取り込みデータ、ジョブ、プロンプト、コースキャッシュ、`grok_enabled`、騎手・調教師成績。キーの一覧は README を見る。 |
+| `PIPELINE_KV` | 取り込みデータ、ジョブ、プロンプト、コースキャッシュ、`grok_enabled`、`place_rate_beta`、騎手・調教師成績。キーの一覧は README を見る。 |
 | `RACE_QUEUE` | `race_key` だけを積むキュー。 |
 | `SELF` | 自分の fetch。キューと cron から馬場を取るときに使う。 |
 

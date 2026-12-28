@@ -6,6 +6,7 @@ import { loadBabaSummary } from "./babaRoute.ts";
 import { careerStatsKey, courseCacheKey, courseStatsKey, dayKey, entriesKey, externalRunsKey, ingestKey, jobKey, notionPagesKey, predictionKey, cardKey } from "./kvKeys.ts";
 import { NotionApiWriter, notionConfigured, predictionPageUrl, type NotionPageIds, type NotionWriteMode } from "./notion.ts";
 import { predictionMarkdownProblem } from "./notionMarkdown.ts";
+import { annotatePredictionMarkdown } from "./placeRate.ts";
 import { postGrokWebhook, postNotify, raceFailedPayload } from "./notify.ts";
 import { buildFactMarkdown, buildRaceCard, type JockeyTrainerStatsDoc } from "./raceCard.ts";
 import { parseRaceKey, raceKeyOf, venueCodeOf, venueNameOf } from "./raceKey.ts";
@@ -395,10 +396,13 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
   if (!body.prompt_version?.trim() || !body.model?.trim()) return json({ error: "missing_prompt_or_model" }, 400);
   if (body.facts == null) return json({ error: "missing_facts" }, 400);
 
+  // 見出しの検査のあとで複勝率を併記する。失敗しても元の本文のまま保存する。買い目には使わない。
+  const annotatedMarkdown = await annotatePredictionMarkdown(env.PIPELINE_KV, raceKey, markdown);
+
   const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   const record: PredictionRecord = {
     race_key: raceKey,
-    markdown,
+    markdown: annotatedMarkdown,
     bets: bets as number[],
     facts: body.facts,
     prompt_version: body.prompt_version.trim(),
@@ -450,7 +454,7 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
           date: parsedKey.date,
           venue,
           raceNo: parsedKey.raceNo,
-          markdown,
+          markdown: annotatedMarkdown,
           confidence,
           upset,
           indexDistribution,

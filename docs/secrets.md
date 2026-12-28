@@ -12,7 +12,7 @@
 | `GROK_DATA_WEBHOOK_KEY` | データ取得 Webhook の Bearer。Worker が `Authorization: Bearer` を付ける。 |
 | `GROK_PREDICT_WEBHOOK_URL` | Grok Bot の予想ルーチンの Webhook。 |
 | `GROK_PREDICT_WEBHOOK_KEY` | 予想 Webhook の Bearer。 |
-| `NOTIFY_WEBHOOK_URL` | 競馬運用への通知先。`race_failed`、`data_missing`、`baba_failed`。 |
+| `NOTIFY_WEBHOOK_URL` | 通知先。`race_failed`、`data_missing`、`baba_failed`。 |
 | `NOTIFY_WEBHOOK_KEY` | 通知 Webhook の Bearer。 |
 | `NOTION_TOKEN` | Notion API のトークン。 |
 | `NOTION_PREDICTION_DB_ID` | 一次予想 DB の ID。テスト用 DB へ切り替えるときは、この値だけ入れ替える。 |
@@ -35,8 +35,10 @@
 
 | 名前 | 用途 |
 | --- | --- |
-| `PIPELINE_KV` | 取り込みデータ、ジョブ、プロンプト、コースキャッシュ、`grok_enabled`。 |
+| `PIPELINE_KV` | 取り込みデータ、ジョブ、プロンプト、コースキャッシュ、`grok_enabled`、騎手・調教師成績。キーの一覧は README を見る。 |
 | `RACE_QUEUE` | `race_key` だけを積むキュー。 |
 | `SELF` | 自分の fetch。キューと cron から馬場を取るときに使う。 |
 
-KV とキューの ID は `wrangler.jsonc` に書かない。初回デプロイで wrangler が作る。
+KV とキューの ID は `wrangler.jsonc` に書かない。新しく立ち上げるときは初回デプロイで wrangler が作る。本番の名前空間は既にある。
+
+騎手・調教師成績 `stats:jockey_trainer:v1` と `stats:jockey_trainer:v1:prev` は、外部の運用作業が Cloudflare API で直接書く。Worker に書き込み用 API はない。`:prev` は退避用。馬柱は開催日キーと `stats:jockey_trainer:v1` を読む。

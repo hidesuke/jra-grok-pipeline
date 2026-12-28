@@ -16,11 +16,11 @@ async function ingestOne(env: ReturnType<typeof memoryEnv>) {
   await writeJson(env.PIPELINE_KV, "prompt:course_system", {
     name: "course_system",
     version: "1.0",
-    body: "コースを説明する",
+    body: "dummy",
     updated_at: "2026-12-26T00:00:00Z",
   });
   const ingest = await handleIngest(
-    new Request("https://example.test/ingest", { method: "POST", body: JSON.stringify(fixture) }),
+    new Request("https://example.com/ingest", { method: "POST", body: JSON.stringify(fixture) }),
     env,
   );
   expect(ingest.status).toBe(200);
@@ -37,7 +37,7 @@ async function markJob(
 describe("手動実行の積み直し", () => {
   it("完了済みジョブを初期化して予想 Webhook を飛ばす", async () => {
     const env = memoryEnv({
-      GROK_PREDICT_WEBHOOK_URL: "https://example.test/predict",
+      GROK_PREDICT_WEBHOOK_URL: "https://example.com/predict",
       GROK_PREDICT_WEBHOOK_KEY: "predict-key",
     });
     await ingestOne(env);
@@ -51,7 +51,7 @@ describe("手動実行の積み直し", () => {
     });
 
     const run = await handleRun(
-      new Request("https://example.test/run", {
+      new Request("https://example.com/run", {
         method: "POST",
         body: JSON.stringify({ date: "2026-12-27", race_key: RACE_KEY }),
       }),
@@ -101,7 +101,7 @@ describe("手動実行の積み直し", () => {
 
   it("通常経路のメッセージは完了済みジョブを飛ばす", async () => {
     const env = memoryEnv({
-      GROK_PREDICT_WEBHOOK_URL: "https://example.test/predict",
+      GROK_PREDICT_WEBHOOK_URL: "https://example.com/predict",
       GROK_PREDICT_WEBHOOK_KEY: "predict-key",
     });
     await ingestOne(env);
@@ -146,7 +146,7 @@ describe("手動実行の積み直し", () => {
     }
 
     const run = await handleRun(
-      new Request("https://example.test/run", {
+      new Request("https://example.com/run", {
         method: "POST",
         body: JSON.stringify({ date: "2026-12-27" }),
       }),

@@ -6,7 +6,7 @@ import { memoryEnv } from "./helpers.ts";
 describe("cron", () => {
   it("金曜 16:45 JST に翌日の開催があればデータ取得 Webhook を叩く", async () => {
     const env = memoryEnv({
-      GROK_DATA_WEBHOOK_URL: "https://example.test/data",
+      GROK_DATA_WEBHOOK_URL: "https://example.com/data",
       GROK_DATA_WEBHOOK_KEY: "data-key",
     });
     await writeGrokEnabled(env.PIPELINE_KV, true);
@@ -35,7 +35,7 @@ describe("cron", () => {
 
   it("17:30 JST に未着なら data_missing を送る", async () => {
     const env = memoryEnv({
-      NOTIFY_WEBHOOK_URL: "https://example.test/notify",
+      NOTIFY_WEBHOOK_URL: "https://example.com/notify",
       NOTIFY_WEBHOOK_KEY: "notify-key",
     });
     await writeGrokEnabled(env.PIPELINE_KV, true);

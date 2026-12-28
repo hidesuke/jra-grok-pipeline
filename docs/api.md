@@ -61,7 +61,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
             "weight_kg": 60.5
           }
         ],
-        "sources": ["https://example.test/overseas"],
+        "sources": ["https://example.com/overseas"],
         "note": "任意の補足"
       }
     ]

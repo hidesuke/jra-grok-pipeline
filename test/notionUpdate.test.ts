@@ -173,7 +173,7 @@ describe("Notion の再書き込み", () => {
     let response: Response;
     try {
       response = await handlePredictions(
-        new Request("https://example.test/predictions", {
+        new Request("https://example.com/predictions", {
           method: "POST",
           body: JSON.stringify(predictionBody()),
         }),
@@ -245,7 +245,7 @@ describe("Notion の再書き込み", () => {
     let response: Response;
     try {
       response = await handlePredictions(
-        new Request("https://example.test/predictions", {
+        new Request("https://example.com/predictions", {
           method: "POST",
           body: JSON.stringify(predictionBody()),
         }),
@@ -281,7 +281,7 @@ describe("Notion の再書き込み", () => {
     let response: Response;
     try {
       response = await handlePredictions(
-        new Request("https://example.test/predictions", {
+        new Request("https://example.com/predictions", {
           method: "POST",
           body: JSON.stringify(predictionBody()),
         }),

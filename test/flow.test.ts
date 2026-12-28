@@ -12,19 +12,19 @@ const fixture = JSON.parse(
 describe("有馬記念の通し", () => {
   it("ingest から predictions まで進む", async () => {
     const env = memoryEnv({
-      GROK_PREDICT_WEBHOOK_URL: "https://example.test/predict",
+      GROK_PREDICT_WEBHOOK_URL: "https://example.com/predict",
       GROK_PREDICT_WEBHOOK_KEY: "predict-key",
     });
     await writeGrokEnabled(env.PIPELINE_KV, true);
     await writeJson(env.PIPELINE_KV, "prompt:course_system", {
       name: "course_system",
       version: "1.0",
-      body: "コースを説明する",
+      body: "dummy",
       updated_at: "2026-12-26T00:00:00Z",
     });
 
     const ingest = await handleIngest(
-      new Request("https://example.test/ingest", {
+      new Request("https://example.com/ingest", {
         method: "POST",
         body: JSON.stringify(fixture),
       }),
@@ -53,7 +53,7 @@ describe("有馬記念の通し", () => {
     expect(webhookBody.course_cache.key).toBe("course:1.0:中山:芝:2500:内");
 
     const card = await handleRaceCard(
-      new Request("https://example.test/race-card?race_key=20261227-06-11"),
+      new Request("https://example.com/race-card?race_key=20261227-06-11"),
       env,
     );
     expect(card.status).toBe(200);
@@ -109,7 +109,7 @@ describe("有馬記念の通し", () => {
     let prediction: Response;
     try {
       prediction = await handlePredictions(
-        new Request("https://example.test/predictions", {
+        new Request("https://example.com/predictions", {
           method: "POST",
           body: JSON.stringify({
             race_key: "20261227-06-11",
@@ -165,7 +165,7 @@ describe("認証", () => {
     const original = globalThis.fetch;
     globalThis.fetch = (async () => new Response("denied", { status: 403 })) as typeof fetch;
     try {
-      const response = await worker.fetch(new Request("https://example.test/baba/latest"), env);
+      const response = await worker.fetch(new Request("https://example.com/baba/latest"), env);
       expect(response.status).not.toBe(401);
       expect(response.status).not.toBe(503);
     } finally {
@@ -176,7 +176,7 @@ describe("認証", () => {
   it("/ingest は JWT が無いと 401", async () => {
     const env = memoryEnv();
     const response = await worker.fetch(
-      new Request("https://example.test/ingest", { method: "POST", body: "{}" }),
+      new Request("https://example.com/ingest", { method: "POST", body: "{}" }),
       env,
     );
     expect(response.status).toBe(401);

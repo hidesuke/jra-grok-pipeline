@@ -17,7 +17,7 @@
       "enabled": true
     }
   },
-  // id は書かない。初回デプロイ時に wrangler が自動で作る。
+  // id は書かない。新しく立ち上げるときは初回デプロイで wrangler が作る。本番の名前空間は既にある。
   "kv_namespaces": [
     {
       "binding": "PIPELINE_KV"
@@ -49,7 +49,8 @@
   ],
   // Cloudflare の cron は UTC。
   // 45 7 = 16:45 JST、30 8 = 17:30 JST。
-  // キックは金曜・土曜だけ。見張りは毎日 17:30 に動かし、翌日が開催日のときだけ判定する。
+  // キックは金曜・土曜 16:45 JST。翌日が開催日で grok_enabled が true のときだけデータ取得 Webhook を送る。
+  // 見張りは毎日 17:30 JST。翌日が開催日で grok_enabled が true のときだけ判定する。
   "triggers": {
     "crons": [
       "45 7 * * FRI",

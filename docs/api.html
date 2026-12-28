@@ -89,6 +89,8 @@ Access の前段が付けた JWT を Worker でも確かめます。見る項目
 実装にあるメソッド以外は、<code>/baba</code> 系以外では 404 になります。</p>
 <p>応答には <code>Cache-Control: no-store</code> と <code>X-Robots-Tag: noindex, nofollow, noarchive</code> が付きます。
 <code>/baba</code> 系の公開応答は <code>Cache-Control: public, max-age=300</code> です。</p>
+<p>騎手・調教師成績 <code>stats:jockey_trainer:v1</code> は、外部の運用作業が毎週 Cloudflare API で KV に直接書きます。
+<code>stats:jockey_trainer:v1:prev</code> は一つ前の退避で、Worker は読みません。Worker に、この成績を書く API はありません。</p>
 </div>
 <h2>サーバー</h2>
 <div class="table-wrap"><table>
@@ -223,14 +225,14 @@ Access の前段が付けた JWT を Worker でも確かめます。見る項目
 <div class="table-wrap"><table class="schema">
 <thead><tr><th>項目</th><th>型</th><th>説明</th></tr></thead>
 <tbody><tr><td><code>horse_name</code> <span class="req">必須</span></td><td>string</td><td></td></tr><tr><td><code>same_course</code></td><td><code>CountTuple6</code> array of integer</td><td><p>長さ 6 の整数配列。各要素は 0 以上の整数。
-馬柱には左から並べて出す。以前の約束では並びの意味を固定していなかった。要確認。
-実装の表示は配列の順のまま。</p>
+左から 1着、2着、3着、4着、5着、6着以下の回数。
+馬柱にはこの順で並べて出す。</p>
 <p class="notes">minItems 6 · maxItems 6</p><p class="notes">minimum 0</p></td></tr><tr><td><code>related_course</code></td><td><code>CountTuple6</code> array of integer</td><td><p>長さ 6 の整数配列。各要素は 0 以上の整数。
-馬柱には左から並べて出す。以前の約束では並びの意味を固定していなかった。要確認。
-実装の表示は配列の順のまま。</p>
+左から 1着、2着、3着、4着、5着、6着以下の回数。
+馬柱にはこの順で並べて出す。</p>
 <p class="notes">minItems 6 · maxItems 6</p><p class="notes">minimum 0</p></td></tr><tr><td><code>same_venue</code></td><td><code>CountTuple6</code> array of integer</td><td><p>長さ 6 の整数配列。各要素は 0 以上の整数。
-馬柱には左から並べて出す。以前の約束では並びの意味を固定していなかった。要確認。
-実装の表示は配列の順のまま。</p>
+左から 1着、2着、3着、4着、5着、6着以下の回数。
+馬柱にはこの順で並べて出す。</p>
 <p class="notes">minItems 6 · maxItems 6</p><p class="notes">minimum 0</p></td></tr></tbody>
 </table></div>
 <p>追加の項目: 任意の値</p></div></div></td></tr><tr><td><code>external_runs</code></td><td>object</td><td><div class="compose"><p>追加の項目</p><div class="compose"><p>配列の要素</p><p>スキーマ <code>ExternalHorse</code></p>
@@ -248,7 +250,9 @@ Access の前段が付けた JWT を Worker でも確かめます。見る項目
 <p>追加の項目: 任意の値</p></td></tr><tr><td><code>runs</code></td><td>array of <code>ExternalRun</code></td><td><div class="compose"><p>配列の要素</p><p>スキーマ <code>ExternalRun</code>（深さの上限のため名前だけ）</p></div></td></tr><tr><td><code>sources</code></td><td>array of string</td><td></td></tr><tr><td><code>note</code></td><td>string</td><td></td></tr></tbody>
 </table></div>
 <p>追加の項目: 任意の値</p></div></div></td></tr><tr><td><code>jockey_trainer_stats</code></td><td><code>JockeyTrainerStats</code> object</td><td><p>開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。
-送ったときは開催日ごとのキーへ保存する。省略時の馬柱は、開催日の保存が無ければ KV の <code>stats:jockey_trainer:v1</code> を使う。</p>
+送ったときは開催日ごとのキーへ保存する。省略時の馬柱は、開催日の保存が無ければ KV の <code>stats:jockey_trainer:v1</code> を使う。
+<code>stats:jockey_trainer:v1</code> は、外部の運用作業が毎週 Cloudflare API で KV に直接書く。
+<code>stats:jockey_trainer:v1:prev</code> は一つ前の退避で、Worker は読まない。</p>
 <div class="table-wrap"><table class="schema">
 <thead><tr><th>項目</th><th>型</th><th>説明</th></tr></thead>
 <tbody><tr><td><code>schema_version</code></td><td>integer</td><td></td></tr><tr><td><code>updated_at</code></td><td>string</td><td></td></tr><tr><td><code>data_through</code></td><td>string</td><td></td></tr><tr><td><code>source</code></td><td>string</td><td></td></tr><tr><td><code>jockeys</code></td><td>object</td><td><div class="compose"><p>追加の項目</p><p>スキーマ <code>JockeyTrainerEntry</code></p>
@@ -612,7 +616,10 @@ Access の前段が付けた JWT を Worker でも確かめます。見る項目
 </header>
 <div class="md"><p>馬柱の Markdown。人気とオッズは <code>-</code>。血統、通算戦績、斤量種別、過去走のグレードとクラス、コース成績を含める。
 コース成績は一次予想の本文には載せない。予想の判断に使う。ファクトのページにも載せる。
-馬場は、この fetch の中で JRA 公式から取る。取れないときは「馬場: 取得できず」。</p>
+馬場は、この fetch の中で JRA 公式から取る。取れないときは「馬場: 取得できず」。
+騎手・調教師成績は、開催日ごとの保存を先に読み、無ければ KV の <code>stats:jockey_trainer:v1</code> を使う。
+<code>stats:jockey_trainer:v1</code> は、外部の運用作業が毎週 Cloudflare API で KV に直接書く。
+<code>stats:jockey_trainer:v1:prev</code> は一つ前の退避で、Worker は読まない。</p>
 <p><code>external_runs</code> がある馬は、過去走の節に「海外成績（Web調査）」を並べ、出典も付ける。
 BASHIRA の過去走と日付が同じ走は、BASHIRA を残して Web 側は出さない。
 出馬表の父・母・母父が空のときだけ、<code>pedigree</code> で埋め、「（Web調査）」と付ける。
@@ -1705,7 +1712,7 @@ Notion の secret が無いときは 503。書き込みに失敗したときは 
 <h3><span class="badge badge-post">POST</span> <code>/kick</code></h3>
 <p class="op-summary">変則開催の前日にデータ取得を起動する</p>
 </header>
-<div class="md"><p>変則開催の前日に、競馬運用のルーチンが呼ぶ。本文は <code>{ &quot;date&quot;: &quot;2027-01-04&quot; }</code>。
+<div class="md"><p>変則開催の前日に、運用側のルーチンが呼ぶ。本文は <code>{ &quot;date&quot;: &quot;2027-01-04&quot; }</code>。
 <code>date</code> は開催日。省略時は JST の翌日。JSON が壊れているときは 400 <code>invalid_json</code>。
 <code>date</code> が <code>YYYY-MM-DD</code> でないときは 400 <code>invalid_date</code>。</p>
 <p><code>grok_enabled</code> が true なら、データ取得 Webhook を叩く。
@@ -2464,7 +2471,7 @@ cron と <code>/ingest</code> の重複配信対策は変えない。</p>
 <h3><span class="badge badge-get">GET</span> <code>/baba</code></h3>
 <p class="op-summary">JRA 公式の馬場をその場で取る（デバッグ向け）</p>
 </header>
-<div class="md"><p>認証なし。JRA 公式からその場で取る。失敗時は 502。古い値は返さない。失敗時は競馬運用へ <code>baba_failed</code> を送る。
+<div class="md"><p>認証なし。JRA 公式からその場で取る。失敗時は 502。古い値は返さない。失敗時は通知先へ <code>baba_failed</code> を送る。
 <code>date</code> があるときは、各場についてその日の計測を選ぶ。同じ月日が無ければ最新を使い、<code>exact</code> は false。
 成功時は JSON。失敗時の本文は <code>baba fetch error: ...</code> のテキスト。</p>
 </div>
@@ -2655,7 +2662,7 @@ cron と <code>/ingest</code> の重複配信対策は変えない。</p>
 <h3><span class="badge badge-get">GET</span> <code>/baba/latest</code></h3>
 <p class="op-summary">各場の最新馬場を返す</p>
 </header>
-<div class="md"><p>認証なし。JRA 公式からその場で取る。失敗時は 502。古い値は返さない。失敗時は競馬運用へ <code>baba_failed</code> を送る。
+<div class="md"><p>認証なし。JRA 公式からその場で取る。失敗時は 502。古い値は返さない。失敗時は通知先へ <code>baba_failed</code> を送る。
 <code>venue</code> は場コード 2 桁、または会場名（末尾の「競馬場」は除いて照合）。未知なら 400。
 <code>venue</code> を指定してデータが無いときは 404。
 <code>format=text</code> のときは本文がテキスト。既定は JSON。
@@ -2903,7 +2910,8 @@ CORS として <code>Access-Control-Allow-Origin: *</code> を付ける。</p>
 <div class="md"><p>Worker から Grok Bot へ送る。<code>Authorization: Bearer</code> にデータ取得用の secret を付ける。値は書かない。
 <code>source</code> は <code>cron</code> / <code>kick</code> / <code>run</code>。
 受け取ったルーチンは BASHIRA を取り、<code>POST /ingest</code> する。出馬表がまだなら、少し待って取り直す。
-cron は金・土 16:45 JST に、翌日が開催日のときだけ送る。</p>
+cron は金・土 16:45 JST に動く。翌日が開催日のときだけ送る。
+<code>grok_enabled</code> が false のときは Webhook を送らない。</p>
 </div>
 <p class="auth"><strong>認証:</strong> <code>WebhookBearer</code></p>
 
@@ -2953,7 +2961,7 @@ cron は金・土 16:45 JST に、翌日が開催日のときだけ送る。</p>
 <li>本文の Markdown、自信度、波乱度、指数分布、レース名、買い目の馬番、ファクト、プロンプトの版、モデルを作り、<code>POST /predictions</code> する。</li>
 </ol>
 <p>一定時間たっても <code>POST /predictions</code> が無いレースは、同じ Webhook を再送する。
-上限まで失敗したら、競馬運用へ <code>race_failed</code> を送る。
+上限まで失敗したら、通知先へ <code>race_failed</code> を送る。
 実装が送る <code>course_cache</code> は <code>/race-card</code> と同じ項目（<code>hit</code>、<code>key</code>、<code>prompt_name</code>、<code>prompt_version</code>、<code>text</code>）。</p>
 </div>
 <p class="auth"><strong>認証:</strong> <code>WebhookBearer</code></p>
@@ -3004,9 +3012,9 @@ cron は金・土 16:45 JST に、翌日が開催日のときだけ送る。</p>
 <article class="op" id="webhook-post-notify">
 <header class="op-head">
 <h3><span class="badge badge-post">POST</span> <code>notify</code></h3>
-<p class="op-summary">競馬運用へ通知する</p>
+<p class="op-summary">通知先へ通知する</p>
 </header>
-<div class="md"><p>競馬運用へ送る。<code>Authorization: Bearer</code> に通知用の secret を付ける。値は書かない。
+<div class="md"><p>通知先のルーチンへ送る。<code>Authorization: Bearer</code> に通知用の secret を付ける。値は書かない。
 <code>type</code> は <code>race_failed</code> / <code>data_missing</code> / <code>baba_failed</code>。
 <code>data_missing</code> は 17:30 JST の時点で、翌日が開催日なのに取り込みが無いとき。
 <code>grok_enabled</code> が false のときは <code>data_missing</code> を送らない。

@@ -14,9 +14,11 @@ export class MemoryKv {
 
 export class MemoryQueue {
   messages: RaceQueueMessage[] = [];
+  delays: number[] = [];
 
-  async send(body: RaceQueueMessage): Promise<void> {
+  async send(body: RaceQueueMessage, options?: { delaySeconds?: number }): Promise<void> {
     this.messages.push(body);
+    this.delays.push(options?.delaySeconds ?? 0);
   }
 
   async sendBatch(batch: Iterable<{ body: RaceQueueMessage }>): Promise<void> {

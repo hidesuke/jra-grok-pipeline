@@ -26,6 +26,8 @@ export interface JobRecord {
   dispatched_at: string | null;
   completed_at: string | null;
   last_error: string | null;
+  /** grok_enabled が古く false と読めたときの積み直し回数。 */
+  disabled_retries?: number;
 }
 
 export interface DayRecord {
@@ -71,6 +73,18 @@ export interface PredictionRecord {
 export async function readGrokEnabled(kv: KVNamespace): Promise<boolean> {
   const raw = await kv.get(GROK_ENABLED_KEY);
   return raw === "1" || raw === "true";
+}
+
+/**
+ * KV は結果整合なので、false のときだけ少し待って読み直す。
+ * 本当に無効なら、待ちのあとでも false のまま。
+ */
+export async function readGrokEnabledStable(kv: KVNamespace): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (await readGrokEnabled(kv)) return true;
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return false;
 }
 
 export async function writeGrokEnabled(kv: KVNamespace, enabled: boolean): Promise<void> {

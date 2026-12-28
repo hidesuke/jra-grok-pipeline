@@ -2,9 +2,9 @@ import { cellNumber, cellString, type RowObject } from "./bashira.ts";
 
 export interface CourseCount {
   horse_name: string;
-  same_course: number[];
-  related_course: number[];
-  same_venue: number[];
+  same_course: number[] | null;
+  related_course: number[] | null;
+  same_venue: number[] | null;
 }
 
 /** 通算戦績。get_stats の 1着・2着・3着・4着以下と、有効走の数。 */
@@ -18,6 +18,11 @@ function isCountTuple(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 6 && value.every((item) => typeof item === "number" && Number.isInteger(item) && item >= 0);
 }
 
+function countOrNull(value: unknown): number[] | null {
+  return isCountTuple(value) ? value : null;
+}
+
+/** 3 項目は別々に省略できる。長さ 6 の整数配列だけを使う。 */
 export function parseCourseStats(value: unknown): CourseCount[] {
   if (!Array.isArray(value)) return [];
   const out: CourseCount[] = [];
@@ -25,18 +30,22 @@ export function parseCourseStats(value: unknown): CourseCount[] {
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
     if (typeof row.horse_name !== "string" || !row.horse_name.trim()) continue;
-    if (!isCountTuple(row.same_course) || !isCountTuple(row.related_course) || !isCountTuple(row.same_venue)) continue;
+    const sameCourse = countOrNull(row.same_course);
+    const relatedCourse = countOrNull(row.related_course);
+    const sameVenue = countOrNull(row.same_venue);
+    if (!sameCourse && !relatedCourse && !sameVenue) continue;
     out.push({
       horse_name: row.horse_name,
-      same_course: row.same_course,
-      related_course: row.related_course,
-      same_venue: row.same_venue,
+      same_course: sameCourse,
+      related_course: relatedCourse,
+      same_venue: sameVenue,
     });
   }
   return out;
 }
 
-export function formatCourseCount(label: string, counts: number[]): string {
+export function formatCourseCount(label: string, counts: number[] | null): string {
+  if (!counts) return `**${label}:** -`;
   return `**${label}:** (${counts.join(",")})`;
 }
 

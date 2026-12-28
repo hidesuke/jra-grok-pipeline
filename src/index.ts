@@ -14,8 +14,8 @@ import {
 } from "./pipeline.ts";
 import { dataMissingPayload, postNotify } from "./notify.ts";
 import { isMeetingDate } from "./schedules/index.ts";
-import { readGrokEnabled, readJson, writeGrokEnabled, type DayRecord } from "./store.ts";
-import { dayKey, ingestKey } from "./kvKeys.ts";
+import { readGrokEnabled, readGrokEnabledStable, readJson, writeGrokEnabled, type DayRecord, type JobRecord } from "./store.ts";
+import { dayKey, ingestKey, jobKey } from "./kvKeys.ts";
 import { isYmd, jstDateKey, jstHourMinute } from "./time.ts";
 
 function json(data: unknown, status = 200): Response {
@@ -62,16 +62,18 @@ async function handleRun(req: Request, env: Env): Promise<Response> {
 
   const day = await readJson<DayRecord>(env.PIPELINE_KV, dayKey(date));
   if (raceKey) {
-    if (!(await readGrokEnabled(env.PIPELINE_KV))) {
+    if (!(await readGrokEnabledStable(env.PIPELINE_KV))) {
       return json({ ok: false, skipped: true, reason: "grok_disabled" });
     }
+    await resetDisabledJob(env, raceKey);
     await env.RACE_QUEUE.send({ race_key: raceKey });
     return json({ ok: true, date, race_keys: [raceKey], enqueued: 1 });
   }
   if (day) {
-    if (!(await readGrokEnabled(env.PIPELINE_KV))) {
+    if (!(await readGrokEnabledStable(env.PIPELINE_KV))) {
       return json({ ok: false, skipped: true, reason: "grok_disabled", date });
     }
+    for (const key of day.race_keys) await resetDisabledJob(env, key);
     await env.RACE_QUEUE.sendBatch(day.race_keys.map((race_key) => ({ body: { race_key } })));
     return json({ ok: true, date, race_keys: day.race_keys, enqueued: day.race_keys.length, mode: "requeue" });
   }
@@ -141,8 +143,17 @@ async function handleFetch(req: Request, env: Env): Promise<Response> {
   return new Response("Not found\n", { status: 404 });
 }
 
+async function resetDisabledJob(env: Env, raceKey: string): Promise<void> {
+  const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
+  if (!job) return;
+  if (job.last_error !== "grok_disabled" && job.last_error !== "grok_disabled_waiting") return;
+  job.last_error = null;
+  job.disabled_retries = 0;
+  await env.PIPELINE_KV.put(jobKey(raceKey), JSON.stringify(job));
+}
+
 async function watchMissingData(env: Env, now: Date): Promise<void> {
-  const enabled = await readGrokEnabled(env.PIPELINE_KV);
+  const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   if (!enabled) return;
   const raceDate = jstDateKey(now, 1);
   if (!isMeetingDate(raceDate)) return;

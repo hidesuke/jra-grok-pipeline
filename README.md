@@ -9,13 +9,14 @@ Grok Bot 版の一次予想を受け持つ Cloudflare Worker です。古い Wor
 ## できること
 
 - 金・土 16:45 JST に、翌日が開催日ならデータ取得ルーチンを起動する。`grok_enabled` が false のときは起動しない
-- 変則開催の前日は、`POST /kick` で同じ起動をする
+- 変則開催の前日は、`/kick` で同じ起動をする。`POST` でも `GET` でもよい
 - 取り込んだレースをキューへ積み、1 レースずつ予想を依頼する
 - 馬柱、プロンプト、コースの特徴のキャッシュを返す
 - 毎日 17:30 JST に、翌日が開催日で取り込みが無いときデータ未着を見張る。`grok_enabled` が false のときは送らない
 - `/baba` と `/baba/latest` で JRA 公式の馬場を返す
 - 予想とファクトを Notion の一次予想 DB とファクト DB に書く
-- `POST /run` で日付またはレースを指定してやり直す
+- `/run` で日付またはレースを指定してやり直す。`POST` でも `GET` でもよい
+- `GET /meetings` で開催日かどうかを返す。対象レースの決定には使わない
 - 予想の失敗、データ未着、馬場の取得失敗を通知する
 
 `/baba` と `/baba/latest` 以外は、Cloudflare Access のサービストークンが必要です。
@@ -32,6 +33,7 @@ npm test
 npm run typecheck
 npm run lint:openapi
 npm run build:api-html
+npm run dev
 ```
 
 `docs/openapi.yaml` を変えて main に入ると、GitHub Actions が `docs/api.html` を再生成して自動コミットします。PR では、古い HTML をテストで検出します。手元で直すときは `npm run build:api-html` を実行します。
@@ -54,7 +56,7 @@ KV の移行は完了しています。騎手・調教師成績 `stats:jockey_tr
 | --- | --- |
 | `grok_enabled` | 予想パイプラインの有効・無効 |
 | `stats:jockey_trainer:v1` | 騎手・調教師成績。開催日ごとの保存が無いときに馬柱が読む |
-| `stats:jockey_trainer:v1:prev` | 直前の騎手・調教師成績 |
+| `stats:jockey_trainer:v1:prev` | 直前の騎手・調教師成績。退避用。馬柱は開催日キーと `stats:jockey_trainer:v1` を読む |
 | `stats:jockey_trainer:day:{date}` | 開催日ごとの騎手・調教師成績。`POST /ingest` で入る |
 | `ingest:{date}` | その日の取り込み済み印 |
 | `day:{date}` | その日の対象レース一覧 |

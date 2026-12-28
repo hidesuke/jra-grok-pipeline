@@ -39,6 +39,6 @@
 | `RACE_QUEUE` | `race_key` だけを積むキュー。 |
 | `SELF` | 自分の fetch。キューと cron から馬場を取るときに使う。 |
 
-KV とキューの ID は `wrangler.jsonc` に書かない。初回デプロイで wrangler が作る。
+KV とキューの ID は `wrangler.jsonc` に書かない。新しく立ち上げるときは初回デプロイで wrangler が作る。本番の名前空間は既にある。
 
-騎手・調教師成績 `stats:jockey_trainer:v1` と `stats:jockey_trainer:v1:prev` は、外部の運用作業が Cloudflare API で直接書く。Worker に書き込み用 API はない。
+騎手・調教師成績 `stats:jockey_trainer:v1` と `stats:jockey_trainer:v1:prev` は、外部の運用作業が Cloudflare API で直接書く。Worker に書き込み用 API はない。`:prev` は退避用。馬柱は開催日キーと `stats:jockey_trainer:v1` を読む。

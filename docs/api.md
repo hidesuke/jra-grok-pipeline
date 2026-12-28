@@ -7,9 +7,11 @@ JavaScript が使えない環境では [api.html](api.html) を開いてくだ�
 
 ベース URL は `<WORKER_HOST>`。実ホスト名はリポジトリに書きません。
 
+いま本番では `grok_enabled` は true。初回の本番は 2027-01-04 開催分で、前日にキックする。
+
 ## 運用の流れ
 
-1. 金・土 16:45 JST、または変則開催の前日の `POST /kick` で、Worker がデータ取得 Webhook（`fetch_race_data`）を送る。翌日が開催日でない金・土の cron は起動しない。`grok_enabled` が false のときも送らない。
+1. 金・土 16:45 JST、または変則開催の前日の `/kick` で、Worker がデータ取得 Webhook（`fetch_race_data`）を送る。`/kick` は `POST` でも `GET` でもよい。翌日が開催日でない金・土の cron は起動しない。`grok_enabled` が false のときも送らない。変則開催の判定には `GET /meetings?date=` を使える。対象レースの決定には使わない。
 2. 受け取ったルーチンは BASHIRA を取り、`POST /ingest` する。出馬表がまだなら、少し待って取り直す。
 3. Worker がレースをキューへ積み、予想 Webhook（`predict_race`）を 1 レースずつ送る。
 4. 受け取ったルーチンは次の順で動く。
@@ -26,4 +28,4 @@ JavaScript が使えない環境では [api.html](api.html) を開いてくだ�
 毎日 17:30 JST の時点で、翌日が開催日なのに取り込みが無いときは `data_missing` を送る。`grok_enabled` が false のときは送らない。
 `/baba` と `/baba/latest` の取得に失敗したときは `baba_failed` を送る。
 
-やり直しは `POST /run`。切り戻しは `PUT /grok-enabled` で false にし、旧版の起動を戻す。
+やり直しは `/run`。`POST` でも `GET` でもよい。切り戻しは `PUT /grok-enabled` で false にし、旧版の起動を戻す。

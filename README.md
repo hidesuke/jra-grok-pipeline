@@ -14,7 +14,7 @@ Grok Bot 版の一次予想を受け持つ Cloudflare Worker です。古い Wor
 - `/baba` と `/baba/latest` で JRA 公式の馬場を返す
 - 予想とファクトを Notion の一次予想 DB とファクト DB に書く
 
-約束ごとは [docs/api.md](docs/api.md)、secret の名前は [docs/secrets.md](docs/secrets.md) にあります。
+API の正本は [docs/openapi.yaml](docs/openapi.yaml)、運用の流れは [docs/api.md](docs/api.md)、secret の名前は [docs/secrets.md](docs/secrets.md) にあります。
 
 ## 開発
 
@@ -22,6 +22,7 @@ Grok Bot 版の一次予想を受け持つ Cloudflare Worker です。古い Wor
 npm install
 npm test
 npm run typecheck
+npm run lint:openapi
 ```
 
 デプロイはこの段階では行いません。

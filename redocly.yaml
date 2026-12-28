@@ -1,0 +1,6 @@
+extends:
+  - recommended
+
+rules:
+  # 公開リポジトリなのでライセンス欄は必須にしない
+  info-license: off

@@ -169,7 +169,7 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
     const name = cellString(horse, "horse_name") ?? "";
     const stats = input.courseStats.find((item) => item.horse_name === name);
     lines.push(`- ${dash(cellNumber(horse, "horse_number"))} ${name}`);
-    if (!stats) {
+    if (!stats || (!stats.same_course && !stats.related_course && !stats.same_venue)) {
       lines.push("  - コース成績なし");
       continue;
     }

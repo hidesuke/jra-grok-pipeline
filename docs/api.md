@@ -61,7 +61,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 - `races` は `get_races` の応答をそのまま入れる。`tool_version` は 1。
 - `entries` のキーは `race_key`。値は、そのレースで `get_entries` に `recent_runs: { "runs": 10 }` を付けた応答。今回の出走と、各馬の過去最大 10 走が入る。
 - `career_stats` は `get_stats` で馬ごとに数えた通算戦績。省略できる。無い馬は、出馬表の `career_starts` があればそれを出し、無ければ `-`。
-- `course_stats` は `get_stats` で馬ごとに数えた成績。配列は長さ 6 の整数。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。省略できる。無い馬は「コース成績なし」。
+- `course_stats` は `get_stats` で馬ごとに数えた成績。`same_course`、`related_course`、`same_venue` はそれぞれ省略できる。入っているものは長さ 6 の整数配列。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。欠けた項目は馬柱とファクトで `-`。3 つとも無い馬だけ「コース成績なし」。
 - `jockey_trainer_stats` は開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。省略時は KV の `stats:jockey_trainer:v1` を使う。
 
 足りない列があっても取り込みは落ちない。馬柱では `-` か「なし」になる。
@@ -99,7 +99,9 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 }
 ```
 
-`grok_enabled` が false のときは保存だけして、キューには積まない。`enqueued` は 0。
+`grok_enabled` が false のときは保存だけして、キューには積まない。`enqueued` は 0。ジョブの `last_error` は `grok_disabled`。
+
+キューの処理中に `grok_enabled` が false と読めても、メッセージは捨てない。90 秒遅らせて積み直し、最大 5 回。そのあいだ `last_error` は `grok_disabled_waiting`。上限を超えたら `grok_disabled` を残して ack する。
 
 ## GET /races?date=
 

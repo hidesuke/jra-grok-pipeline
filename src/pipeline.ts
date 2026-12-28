@@ -11,6 +11,7 @@ import { parseRaceKey, raceKeyOf, venueCodeOf, venueNameOf } from "./raceKey.ts"
 import {
   readCourseCache,
   readGrokEnabled,
+  readGrokEnabledStable,
   readJockeyTrainerStats,
   readJson,
   readPrompt,
@@ -122,9 +123,16 @@ export async function handleIngest(req: Request, env: Env): Promise<Response> {
     await writeJson(env.PIPELINE_KV, `stats:jockey_trainer:day:${body.date}`, body.jockey_trainer_stats);
   }
 
-  const enabled = await readGrokEnabled(env.PIPELINE_KV);
+  const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   if (enabled) {
     await env.RACE_QUEUE.sendBatch(raceKeys.map((race_key) => ({ body: { race_key } })));
+  } else {
+    for (const raceKey of raceKeys) {
+      const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
+      if (!job) continue;
+      job.last_error = "grok_disabled";
+      await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
+    }
   }
 
   return json({
@@ -352,7 +360,7 @@ export async function handlePredictions(req: Request, env: Env): Promise<Respons
   if (!body.prompt_version?.trim() || !body.model?.trim()) return json({ error: "missing_prompt_or_model" }, 400);
   if (body.facts == null) return json({ error: "missing_facts" }, 400);
 
-  const enabled = await readGrokEnabled(env.PIPELINE_KV);
+  const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   const record: PredictionRecord = {
     race_key: raceKey,
     markdown,
@@ -514,13 +522,33 @@ async function dispatchPrediction(env: Env, job: JobRecord, fetchImpl: typeof fe
   return true;
 }
 
+const DISABLED_RETRY_LIMIT = 5;
+const DISABLED_RETRY_DELAY_SECONDS = 90;
+
 export async function processRaceMessage(env: Env, raceKey: string, fetchImpl: typeof fetch = fetch): Promise<"ack" | "retry"> {
   const job = await readJson<JobRecord>(env.PIPELINE_KV, jobKey(raceKey));
   if (!job) return "ack";
   if (job.status === "completed" || job.status === "failed") return "ack";
 
   const enabled = await readGrokEnabled(env.PIPELINE_KV);
-  if (!enabled) return "ack";
+  if (!enabled) {
+    // 積んだ時点では有効だった。古い false を読んだ可能性があるので、黙って捨てない。
+    const retries = job.disabled_retries ?? 0;
+    if (retries < DISABLED_RETRY_LIMIT) {
+      job.disabled_retries = retries + 1;
+      job.last_error = "grok_disabled_waiting";
+      await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
+      await env.RACE_QUEUE.send({ race_key: raceKey }, { delaySeconds: DISABLED_RETRY_DELAY_SECONDS });
+      return "ack";
+    }
+    job.last_error = "grok_disabled";
+    await writeJson(env.PIPELINE_KV, jobKey(raceKey), job);
+    return "ack";
+  }
+  if (job.last_error === "grok_disabled_waiting" || job.last_error === "grok_disabled") {
+    job.last_error = null;
+    job.disabled_retries = 0;
+  }
 
   if (job.status === "dispatched" && job.dispatched_at) {
     const elapsed = Date.now() - new Date(job.dispatched_at).getTime();
@@ -564,7 +592,7 @@ export async function kickDataFetch(
   source: "cron" | "kick" | "run",
   fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
-  const enabled = await readGrokEnabled(env.PIPELINE_KV);
+  const enabled = await readGrokEnabledStable(env.PIPELINE_KV);
   if (!enabled) {
     return json({ ok: false, skipped: true, reason: "grok_disabled", date }, 200);
   }

@@ -1,5 +1,11 @@
 import { cellNumber, cellString, tableToObjects, type BashiraTable, type RowObject } from "./bashira.ts";
 import { formatCareerCount, formatCourseCount, type CareerCount, type CourseCount } from "./courseStats.ts";
+import {
+  formatExternalCareer,
+  formatExternalRun,
+  sameRaceDate,
+  type ExternalHorse,
+} from "./externalRuns.ts";
 
 export interface BabaForCard {
   summary: string;
@@ -17,6 +23,12 @@ export interface JockeyTrainerStatsDoc {
   trainers?: Record<string, { name?: string; starts?: number; top3?: number; place_rate?: number }>;
   updated_at?: string;
   data_through?: string;
+}
+
+function pedigreeCell(bashira: string | null, web: string | undefined): string {
+  if (bashira) return bashira;
+  if (web) return `${web}（Web調査）`;
+  return "-";
 }
 
 function dash(value: unknown): string {
@@ -81,6 +93,7 @@ export interface RaceCardInput {
   entries: BashiraTable;
   courseStats: CourseCount[];
   careerStats?: CareerCount[];
+  externalRuns?: ExternalHorse[];
   jockeyTrainer: JockeyTrainerStatsDoc | null;
   baba: BabaForCard | null;
   courseFeature: CourseFeatureForCard | null;
@@ -144,12 +157,14 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
   lines.push("| 枠 | 馬番 | 馬名 | 性齢 | 騎手 | 斤量 | 斤量種別 | 調教師 | 父 | 母 | 母父 | 通算 | 人気 | オッズ |");
   lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
   const starters = [...current].sort((a, b) => (cellNumber(a, "horse_number") ?? 99) - (cellNumber(b, "horse_number") ?? 99));
+  const externalByHorse = new Map((input.externalRuns ?? []).map((item) => [item.horse_name, item]));
   for (const horse of starters) {
     const sexAge = `${dash(cellString(horse, "horse_sex"))}${dash(cellNumber(horse, "horse_age"))}`;
     const career = (input.careerStats ?? []).find((item) => item.horse_name === cellString(horse, "horse_name"));
     const careerText = career ? formatCareerCount(career) : dash(cellNumber(horse, "career_starts"));
+    const external = externalByHorse.get(cellString(horse, "horse_name") ?? "");
     lines.push(
-      `| ${dash(cellNumber(horse, "bracket_number"))} | ${dash(cellNumber(horse, "horse_number"))} | ${dash(cellString(horse, "horse_name"))} | ${sexAge} | ${dash(cellString(horse, "jockey_name"))} | ${dash(cellNumber(horse, "weight_to_carry_kg"))} | ${dash(cellString(horse, "weight_type") ?? cellString(input.race, "weight_type"))} | ${dash(cellString(horse, "trainer_name"))} | ${dash(cellString(horse, "sire_name"))} | ${dash(cellString(horse, "dam_name"))} | ${dash(cellString(horse, "broodmare_sire_name"))} | ${careerText} | - | - |`,
+      `| ${dash(cellNumber(horse, "bracket_number"))} | ${dash(cellNumber(horse, "horse_number"))} | ${dash(cellString(horse, "horse_name"))} | ${sexAge} | ${dash(cellString(horse, "jockey_name"))} | ${dash(cellNumber(horse, "weight_to_carry_kg"))} | ${dash(cellString(horse, "weight_type") ?? cellString(input.race, "weight_type"))} | ${dash(cellString(horse, "trainer_name"))} | ${pedigreeCell(cellString(horse, "sire_name"), external?.pedigree?.sire)} | ${pedigreeCell(cellString(horse, "dam_name"), external?.pedigree?.dam)} | ${pedigreeCell(cellString(horse, "broodmare_sire_name"), external?.pedigree?.broodmare_sire)} | ${careerText} | - | - |`,
     );
   }
   lines.push("");
@@ -187,6 +202,20 @@ export function buildRaceCard(input: RaceCardInput): RaceCard {
     lines.push(`### ${dash(cellNumber(horse, "horse_number"))} ${name}`);
     if (past.length === 0) lines.push("- 過去走なし");
     else for (const run of past) lines.push(pastRunLine(run));
+    const external = externalByHorse.get(name);
+    if (external) {
+      if (external.career) lines.push(`- 海外含む通算（Web調査）: ${formatExternalCareer(external.career)}`);
+      const bashiraDates = past.map((row) => cellString(row, "race_meeting_date"));
+      const overseas = external.runs.filter((run) => !bashiraDates.some((date) => sameRaceDate(date, run.date)));
+      if (overseas.length > 0 || external.sources.length > 0 || external.note || external.trainer_country) {
+        lines.push("- 海外成績（Web調査）");
+        if (external.trainer_country) lines.push(`  - 厩舎の国: ${external.trainer_country}`);
+        if (overseas.length === 0) lines.push("  - 海外の走なし");
+        else for (const run of overseas) lines.push(`  ${formatExternalRun(run)}`);
+        if (external.note) lines.push(`  - 補足: ${external.note}`);
+        for (const source of external.sources) lines.push(`  - 出典: ${source}`);
+      }
+    }
     lines.push("");
   }
 

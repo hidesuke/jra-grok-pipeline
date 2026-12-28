@@ -37,6 +37,35 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
       }
     ]
   },
+  "external_runs": {
+    "20261227-06-11": [
+      {
+        "horse_name": "テストホース海外",
+        "trainer_country": "フランス",
+        "pedigree": { "sire": "テスト父", "dam": "テスト母", "broodmare_sire": "テスト母父" },
+        "career": { "starts": 20, "record": [8, 3, 2, 7] },
+        "runs": [
+          {
+            "date": "2025-07-26",
+            "country": "イギリス",
+            "track": "アスコット",
+            "race_name": "テスト国際G1",
+            "grade": "G1",
+            "surface": "芝",
+            "distance": 2390,
+            "going": "良",
+            "runners": 11,
+            "finish": 1,
+            "margin": "クビ",
+            "jockey": "騎手海外",
+            "weight_kg": 60.5
+          }
+        ],
+        "sources": ["https://example.test/overseas"],
+        "note": "任意の補足"
+      }
+    ]
+  },
   "course_stats": {
     "20261227-06-11": [
       {
@@ -63,6 +92,7 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 - `career_stats` は `get_stats` で馬ごとに数えた通算戦績。省略できる。無い馬は、出馬表の `career_starts` があればそれを出し、無ければ `-`。
 - `course_stats` は `get_stats` で馬ごとに数えた成績。`same_course`、`related_course`、`same_venue` はそれぞれ省略できる。入っているものは長さ 6 の整数配列。数え方はキャリア全体の JRA 確定走（取消・除外を除く）。欠けた項目は馬柱とファクトで `-`。3 つとも無い馬だけ「コース成績なし」。
 - `jockey_trainer_stats` は開催日ごとに 1 回。騎手・調教師の名前をキーにした成績。省略できる。省略時は KV の `stats:jockey_trainer:v1` を使う。
+- `external_runs` は任意。キーは `race_key`、値は馬ごとの配列。BASHIRA に無い海外の戦績や血統を、データ取得側が Web で調べて入れる。どの項目も省略できる。型が合わない要素は捨て、取り込みは落とさない。`runs` は最大 10 件で、新しい順に並べ直す。省略したレースは空として保存する。
 
 足りない列があっても取り込みは落ちない。馬柱では `-` か「なし」になる。
 
@@ -118,6 +148,8 @@ Grok Bot が BASHIRA から取ったデータを送る。対象レースは `rac
 ## GET /race-card?race_key=
 
 馬柱の Markdown。人気とオッズは `-`。血統、通算戦績、斤量種別、過去走のグレードとクラス、コース成績を含める。コース成績は一次予想の本文には載せない。予想の判断に使う。ファクトのページにも載せる。馬場は、この fetch の中で JRA 公式から取る。
+
+`external_runs` がある馬は、過去走の節に「海外成績（Web調査）」を並べ、出典も付ける。BASHIRA の過去走と日付が同じ走は、BASHIRA を残して Web 側は出さない。出馬表の父・母・母父が空のときだけ、`pedigree` で埋め、「（Web調査）」と付ける。`career` があるときは「海外含む通算（Web調査）」を併記する。ファクト本文は馬柱と同じ内容を使う。
 
 ```json
 {

@@ -22,6 +22,10 @@ export function careerStatsKey(raceKey: string): string {
   return `career_stats:${raceKey}`;
 }
 
+export function externalRunsKey(raceKey: string): string {
+  return `external_runs:${raceKey}`;
+}
+
 export function jobKey(raceKey: string): string {
   return `job:${raceKey}`;
 }

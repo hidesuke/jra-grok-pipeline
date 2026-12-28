@@ -13,6 +13,7 @@ import {
   top3Probabilities,
   winProbabilities,
 } from "../src/placeRate.ts";
+import { entriesKey } from "../src/kvKeys.ts";
 import { writeGrokEnabled, writeJson } from "../src/store.ts";
 import { memoryEnv } from "./helpers.ts";
 
@@ -180,6 +181,69 @@ describe("見出しへの複勝率の併記", () => {
     });
     expect(annotated).toBe(markdown);
     expect(annotated).not.toContain("複勝率");
+  });
+
+  it("両方の印が付いた見出しも併記し、印はそのまま残す", () => {
+    const horses = horsesOf(8);
+    horses[0] = { ...horses[0]!, extra: " 単勝 3.1 👑特出 ★注目穴" };
+    const markdown = rankingMarkdown(horses);
+    const annotated = annotatePlaceRatesInMarkdown(markdown, {
+      beta: DEFAULT_PLACE_RATE_BETA,
+      field: UNKNOWN_FIELD,
+    });
+    const places = placeProbabilities(
+      horses.map((horse) => horse.index),
+      DEFAULT_PLACE_RATE_BETA,
+    ) ?? [];
+    expect(annotated).toContain(
+      `90点・複勝率 ${formatPlaceRatePercent(places[0] ?? 0)}% 単勝 3.1 👑特出 ★注目穴`,
+    );
+    expect(annotated).toContain(PLACE_RATE_NOTE);
+  });
+
+  it("行末の空白があっても併記し、空白は残す", () => {
+    const markdown = rankingMarkdown(horsesOf(8)).replace(
+      "#### 1位 1 テストホース1（騎手1・58.0kg） 90点 単勝 3.1 👑特出",
+      "#### 1位 1 テストホース1（騎手1・58.0kg） 90点 単勝 3.1 👑特出  ",
+    );
+    const annotated = annotatePlaceRatesInMarkdown(markdown, {
+      beta: DEFAULT_PLACE_RATE_BETA,
+      field: UNKNOWN_FIELD,
+    });
+    expect(annotated).toMatch(/90点・複勝率 \d+% 単勝 3\.1 👑特出  $/m);
+  });
+
+  it("単勝が無くても併記する", () => {
+    const horses = horsesOf(8).map((horse) => ({ ...horse, extra: horse.extra?.includes("★") ? " ★注目穴" : "" }));
+    const markdown = rankingMarkdown(horses);
+    const annotated = annotatePlaceRatesInMarkdown(markdown, {
+      beta: DEFAULT_PLACE_RATE_BETA,
+      field: UNKNOWN_FIELD,
+    });
+    expect(annotated).toMatch(/#### 1位 1 テストホース1（騎手1・58\.0kg） 90点・複勝率 \d+%/);
+    expect(annotated).not.toContain("単勝");
+  });
+
+  it("単勝が整数でも併記し、末尾はそのまま残す", () => {
+    const horses = horsesOf(8);
+    horses[0] = { ...horses[0]!, extra: " 単勝 3 👑特出" };
+    const markdown = rankingMarkdown(horses);
+    const annotated = annotatePlaceRatesInMarkdown(markdown, {
+      beta: DEFAULT_PLACE_RATE_BETA,
+      field: UNKNOWN_FIELD,
+    });
+    expect(annotated).toMatch(/90点・複勝率 \d+% 単勝 3 👑特出/);
+  });
+
+  it("単勝や印のあいだの空白が複数でも併記する", () => {
+    const horses = horsesOf(8);
+    horses[0] = { ...horses[0]!, extra: "  単勝  3.1  👑特出  ★注目穴" };
+    const markdown = rankingMarkdown(horses);
+    const annotated = annotatePlaceRatesInMarkdown(markdown, {
+      beta: DEFAULT_PLACE_RATE_BETA,
+      field: UNKNOWN_FIELD,
+    });
+    expect(annotated).toMatch(/90点・複勝率 \d+%  単勝  3\.1  👑特出  ★注目穴/);
   });
 
   it("読めない見出しがあれば本文をそのまま返す", () => {
@@ -390,9 +454,10 @@ describe("POST /predictions での併記", () => {
   it("保存する本文へ複勝率を入れ、買い目は変えない", async () => {
     const env = memoryEnv();
     await writeGrokEnabled(env.PIPELINE_KV, false);
+    expect(entriesKey(RACE_KEY)).toBe(`entries:${RACE_KEY}`);
     await writeJson(
       env.PIPELINE_KV,
-      `entries:${RACE_KEY}`,
+      entriesKey(RACE_KEY),
       entriesTable(horsesOf(8).map((horse) => ({ horse_number: horse.number }))),
     );
     const markdown = rankingMarkdown(horsesOf(8));
@@ -437,7 +502,7 @@ describe("POST /predictions での併記", () => {
 
   it("出馬表が壊れていても見出しの馬で併記し、保存は止めない", async () => {
     const env = memoryEnv();
-    await env.PIPELINE_KV.put(`entries:${RACE_KEY}`, "{not-json");
+    await env.PIPELINE_KV.put(entriesKey(RACE_KEY), "{not-json");
     const markdown = rankingMarkdown(horsesOf(8));
     const annotated = await annotatePredictionMarkdown(env.PIPELINE_KV, RACE_KEY, markdown);
     expect(annotated).toContain("複勝率");

@@ -1,5 +1,5 @@
 import { cellNumber, cellString, isBashiraTable, tableToObjects, type BashiraTable } from "./bashira.ts";
-import { PLACE_RATE_BETA_KEY } from "./kvKeys.ts";
+import { PLACE_RATE_BETA_KEY, entriesKey } from "./kvKeys.ts";
 import { parseRaceKey } from "./raceKey.ts";
 
 /** 勝率変換の β。KV に無いとき、または不正なときの暫定値。 */
@@ -14,10 +14,10 @@ const SCRATCH_ABNORMALITIES = new Set(["出走取消", "発走除外", "競走�
 
 /**
  * 指数ランキングの馬見出し。
- * 順位、半角の馬番、馬名、全角括弧の騎手名と斤量、点数。単勝と印は任意。
+ * 順位、半角の馬番、馬名、全角括弧、点数まで読めればよい。
+ * 単勝・印・行末の空白など、点数より後ろは見ない。書き換えでもそのまま残す。
  */
-const HORSE_HEADING =
-  /^#### (\d+)位 (\d+) (.+?)（.+?） (\d+)点(?: 単勝 \d+(?:\.\d+)?)?(?: (?:👑特出|★注目穴))?$/;
+const HORSE_HEADING = /^####\s+(\d+)位\s+(\d+)\s+(.+?)（.+?）\s+(\d+)点/;
 
 export interface RankedHorse {
   lineIndex: number;
@@ -204,7 +204,7 @@ export function annotatePlaceRatesInMarkdown(
   if (!range) return skip("ranking_section_missing", options.raceKey, markdown);
 
   const section = lines.slice(range.start + 1, range.end);
-  if (section.some((line) => line.startsWith("#### ") && line.includes("複勝率"))) {
+  if (section.some((line) => /^####\s/.test(line) && line.includes("複勝率"))) {
     return markdown;
   }
   if (section.some((line) => line.trim() === PLACE_RATE_NOTE)) {
@@ -214,7 +214,7 @@ export function annotatePlaceRatesInMarkdown(
   const horses: RankedHorse[] = [];
   for (let i = range.start + 1; i < range.end; i++) {
     const line = lines[i] ?? "";
-    if (!line.startsWith("#### ")) continue;
+    if (!/^####\s/.test(line)) continue;
     const parsed = parseHorseHeading(line);
     if (!parsed) return skip("unreadable_heading", options.raceKey, markdown);
     horses.push({ lineIndex: i, horseNumber: parsed.horseNumber, index: parsed.index, line });
@@ -281,7 +281,7 @@ export async function annotatePredictionMarkdown(
     const parsed = parseRaceKey(raceKey);
     let field: FieldInfo = { scratchesKnown: false, scratched: new Set(), starters: new Set() };
     if (parsed) {
-      const raw = await kv.get(`entries:${raceKey}`);
+      const raw = await kv.get(entriesKey(raceKey));
       if (raw) {
         try {
           field = fieldFromEntries(JSON.parse(raw) as unknown, parsed.date, parsed.raceNo);

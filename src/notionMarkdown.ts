@@ -54,10 +54,149 @@ function block(type: string, payload: Record<string, unknown>): NotionBlock {
   return { object: "block", type, [type]: payload };
 }
 
-function headingLevel(line: string): { level: 1 | 2 | 3; text: string } | null {
-  const match = /^(#{1,3})\s+(.+?)\s*$/.exec(line);
+/** Notion API が code ブロックで受け付ける言語。これ以外は plain text にする。 */
+const NOTION_CODE_LANGUAGES = new Set([
+  "abap",
+  "arduino",
+  "bash",
+  "basic",
+  "c",
+  "clojure",
+  "coffeescript",
+  "c++",
+  "c#",
+  "css",
+  "dart",
+  "diff",
+  "docker",
+  "elixir",
+  "elm",
+  "erlang",
+  "flow",
+  "fortran",
+  "f#",
+  "gherkin",
+  "glsl",
+  "go",
+  "graphql",
+  "groovy",
+  "haskell",
+  "html",
+  "java",
+  "javascript",
+  "json",
+  "julia",
+  "kotlin",
+  "latex",
+  "less",
+  "lisp",
+  "livescript",
+  "lua",
+  "makefile",
+  "markdown",
+  "markup",
+  "matlab",
+  "mermaid",
+  "nix",
+  "objective-c",
+  "ocaml",
+  "pascal",
+  "perl",
+  "php",
+  "plain text",
+  "powershell",
+  "prolog",
+  "protobuf",
+  "python",
+  "r",
+  "reason",
+  "ruby",
+  "rust",
+  "sass",
+  "scala",
+  "scheme",
+  "scss",
+  "shell",
+  "sql",
+  "swift",
+  "typescript",
+  "vb.net",
+  "verilog",
+  "vhdl",
+  "visual basic",
+  "webassembly",
+  "xml",
+  "yaml",
+  "java/c/c++/c#",
+]);
+
+const CODE_LANGUAGE_ALIASES: Record<string, string> = {
+  js: "javascript",
+  ts: "typescript",
+  py: "python",
+  rb: "ruby",
+  sh: "shell",
+  yml: "yaml",
+  md: "markdown",
+  text: "plain text",
+  txt: "plain text",
+  plaintext: "plain text",
+};
+
+function headingLevel(line: string): { level: 1 | 2 | 3 | 4 | 5 | 6; text: string } | null {
+  const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
   if (!match) return null;
-  return { level: match[1].length as 1 | 2 | 3, text: match[2].trim() };
+  return { level: match[1].length as 1 | 2 | 3 | 4 | 5 | 6, text: match[2].trim() };
+}
+
+function headingType(level: 1 | 2 | 3 | 4 | 5 | 6): "heading_1" | "heading_2" | "heading_3" {
+  if (level === 1) return "heading_1";
+  if (level === 2) return "heading_2";
+  return "heading_3";
+}
+
+function fenceOpen(line: string): { marker: string; language: string } | null {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const marker = match[1] ?? "";
+  const info = (match[2] ?? "").trim();
+  if (marker.startsWith("`") && info.includes("`")) return null;
+  return { marker, language: info.split(/\s+/)[0] ?? "" };
+}
+
+function isFenceClose(line: string, marker: string): boolean {
+  const match = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+  if (!match) return false;
+  const close = match[1] ?? "";
+  return close[0] === marker[0] && close.length >= marker.length;
+}
+
+function notionCodeLanguage(language: string): string {
+  const raw = language.trim().toLowerCase();
+  if (!raw) return "plain text";
+  if (NOTION_CODE_LANGUAGES.has(raw)) return raw;
+  return CODE_LANGUAGE_ALIASES[raw] ?? "plain text";
+}
+
+/** コード本文は空白と改行を残し、2000 文字ごとに分ける。空なら空の配列。 */
+function codeRichText(content: string): RichText[] {
+  if (content.length === 0) return [];
+  const chunks: RichText[] = [];
+  for (let i = 0; i < content.length; i += TEXT_LIMIT) {
+    chunks.push({ type: "text", text: { content: content.slice(i, i + TEXT_LIMIT) } });
+  }
+  return chunks;
+}
+
+function isBlockStart(line: string): boolean {
+  return Boolean(
+    headingLevel(line) ||
+      isDivider(line) ||
+      tableCells(line) ||
+      fenceOpen(line) ||
+      /^\s*[-*]\s+/.test(line) ||
+      /^\s*\d+\.\s+/.test(line),
+  );
 }
 
 function isDivider(line: string): boolean {
@@ -79,7 +218,8 @@ function isTableSeparator(cells: string[]): boolean {
 
 /**
  * Markdown を Notion のブロックへ変換する。
- * 見出し、区切り線、箇条書き、番号付き、表、段落を扱う。
+ * 見出し、区切り線、箇条書き、番号付き、表、コード、段落を扱う。
+ * h4 以上は Notion に無いので heading_3 にする。
  */
 export function markdownToBlocks(markdown: string): NotionBlock[] {
   const lines = markdown.replace(/\r\n/g, "\n").split("\n");
@@ -91,10 +231,26 @@ export function markdownToBlocks(markdown: string): NotionBlock[] {
       index += 1;
       continue;
     }
+    const fence = fenceOpen(line);
+    if (fence) {
+      index += 1;
+      const body: string[] = [];
+      while (index < lines.length && !isFenceClose(lines[index] ?? "", fence.marker)) {
+        body.push(lines[index] ?? "");
+        index += 1;
+      }
+      if (index < lines.length) index += 1;
+      blocks.push(
+        block("code", {
+          rich_text: codeRichText(body.join("\n")),
+          language: notionCodeLanguage(fence.language),
+        }),
+      );
+      continue;
+    }
     const heading = headingLevel(line);
     if (heading) {
-      const type = heading.level === 1 ? "heading_1" : heading.level === 2 ? "heading_2" : "heading_3";
-      blocks.push(block(type, { rich_text: inlineRichText(heading.text) }));
+      blocks.push(block(headingType(heading.level), { rich_text: inlineRichText(heading.text) }));
       index += 1;
       continue;
     }
@@ -145,7 +301,7 @@ export function markdownToBlocks(markdown: string): NotionBlock[] {
     index += 1;
     while (index < lines.length) {
       const next = lines[index] ?? "";
-      if (!next.trim() || headingLevel(next) || isDivider(next) || tableCells(next) || /^\s*[-*]\s+/.test(next) || /^\s*\d+\.\s+/.test(next)) {
+      if (!next.trim() || isBlockStart(next)) {
         break;
       }
       paragraph.push(next.trim());

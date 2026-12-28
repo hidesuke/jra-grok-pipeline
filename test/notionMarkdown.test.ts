@@ -34,4 +34,80 @@ describe("Markdown から Notion ブロック", () => {
     expect(predictionMarkdownProblem(markdown)).toBeNull();
     expect(predictionMarkdownProblem("## レース情報\nだけ")).toContain("レース総合判定");
   });
+
+  it("mermaid のフェンスを code ブロックにする", () => {
+    const blocks = markdownToBlocks(
+      ["```mermaid", "%%{init: {\"theme\": \"neutral\"} }%%", "xychart-beta horizontal", "```"].join("\n"),
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "code",
+      code: {
+        language: "mermaid",
+        rich_text: [{ type: "text", text: { content: "%%{init: {\"theme\": \"neutral\"} }%%\nxychart-beta horizontal" } }],
+      },
+    });
+  });
+
+  it("言語なしのフェンスは plain text にする", () => {
+    const blocks = markdownToBlocks(["```", "メモ 1", "メモ 2", "```"].join("\n"));
+    expect(blocks[0]).toMatchObject({
+      type: "code",
+      code: { language: "plain text", rich_text: [{ text: { content: "メモ 1\nメモ 2" } }] },
+    });
+  });
+
+  it("未知の言語は plain text にし、~~~ も扱う", () => {
+    const blocks = markdownToBlocks(["~~~csv", "a,b", "~~~"].join("\n"));
+    expect(blocks[0]).toMatchObject({ type: "code", code: { language: "plain text" } });
+  });
+
+  it("h4 と h5 は heading_3 にし、太字は残す", () => {
+    const blocks = markdownToBlocks("#### 1位 2 テストホースA（先行）90点\n##### **注目** の短評");
+    expect(blocks[0]).toMatchObject({
+      type: "heading_3",
+      heading_3: { rich_text: [{ text: { content: "1位 2 テストホースA（先行）90点" } }] },
+    });
+    expect(blocks[1]).toMatchObject({
+      type: "heading_3",
+      heading_3: { rich_text: [{ text: { content: "注目" }, annotations: { bold: true } }, { text: { content: " の短評" } }] },
+    });
+    expect(JSON.stringify(blocks)).not.toContain("####");
+    expect(JSON.stringify(blocks)).not.toContain("#####");
+  });
+
+  it("コードの中の見出しとリストは解釈しない", () => {
+    const blocks = markdownToBlocks(["```", "# 見出しではない", "- リストではない", "**太字ではない**", "```", "## レース情報"].join("\n"));
+    expect(blocks[0]?.type).toBe("code");
+    expect(blocks[0]).toMatchObject({
+      code: { rich_text: [{ text: { content: "# 見出しではない\n- リストではない\n**太字ではない**" } }] },
+    });
+    expect(blocks[1]).toMatchObject({ type: "heading_2" });
+  });
+
+  it("コードが 2000 文字を超えたら text を分ける", () => {
+    const body = `${"あ".repeat(2000)}い`;
+    const blocks = markdownToBlocks(["```", body, "```"].join("\n"));
+    const rich = (blocks[0] as unknown as { code: { rich_text: Array<{ text: { content: string } }> } }).code.rich_text;
+    expect(rich).toHaveLength(2);
+    expect(rich[0]?.text.content).toHaveLength(2000);
+    expect(rich[1]?.text.content).toBe("い");
+  });
+
+  it("閉じフェンスが無ければ文末までをコードにする", () => {
+    const blocks = markdownToBlocks("```mermaid\nxychart-beta\n  余白");
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({
+      type: "code",
+      code: { language: "mermaid", rich_text: [{ text: { content: "xychart-beta\n  余白" } }] },
+    });
+  });
+
+  it("リストと表と太字はこれまでどおり変換する", () => {
+    const blocks = markdownToBlocks(["- **先行**", "1. 差し", "| 馬 | 点 |", "| --- | --- |", "| A | 90 |"].join("\n"));
+    expect(blocks[0]).toMatchObject({ type: "bulleted_list_item" });
+    expect(blocks[1]).toMatchObject({ type: "numbered_list_item" });
+    expect(blocks[2]).toMatchObject({ type: "table" });
+    expect(JSON.stringify(blocks[0])).toContain("\"bold\":true");
+  });
 });
